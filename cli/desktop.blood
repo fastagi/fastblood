@@ -128,5 +128,6 @@ pub fn doctor() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env 
     say("Desktop  ${if os == "Linux" { match missing_on_linux() { .Some(what) => "missing $what", .None => "ready" } } else if os == "Darwin" { "ready with Xcode Command Line Tools 16.3 or newer" } else { "not supported on $os yet" }}")
     say("Android  ${match android_sdk() { .Ok(sdk) => "ready (${sdk.root})", .Err(s) => s.why.clone() }}")
     say("Web      ${if web_ready() { "ready" } else { "missing wasm-ld: sudo apt install lld-19, or brew install llvm lld" }}")
+    say("Server   ${if ask(["go", "version"]) is .Some(v) { "ready (${v.replace("go version ", "")})" } else { "missing Go 1.26 or newer: https://go.dev/dl" }}")
     say("iPhone   ${if os != "Darwin" { "needs a Mac" } else if ask(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"]) is .Some(_) { "ready for the simulator" } else { "missing Xcode" }}")
 }

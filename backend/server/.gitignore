@@ -1,0 +1,13 @@
+# The database of cmd/dev
+/.data/
+.env
+.env.*
+!.env.example
+/bin/
+/cli
+/server
+/logs/
+/storage/
+*.test
+*.out
+coverage.*

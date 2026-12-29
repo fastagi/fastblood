@@ -5,12 +5,14 @@ pub const VERSION: str = "0.2.0"
 
 const HELP: str = "fastblood ${VERSION}: one Blood codebase, desktop, mobile and web apps
 
-  fastblood new DIR [--id com.example.app] [--template tasks|list]
-                                             create an app
+  fastblood new DIR [--id com.example.app] [--template tasks|list] [--local]
+                                             create an app and its Go server; --local: no server
   fastblood dev [android|ios|web]            run it, and run it again after every change
+  fastblood dev server                       run its server, with a database of its own
   fastblood dev -- WORDS                     run it on this computer and give it WORDS
   fastblood build [desktop|android|ios|web]  build it into build/
-  fastblood test                             run its tests
+  fastblood test                             run the app's tests
+  fastblood check                            check and test the app and its server
   fastblood doctor                           what this computer can build, and what is missing
 "
 
@@ -39,7 +41,7 @@ fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.s
         "new" => create(wanted(args[1u64..args.len()])?)?
         "dev" => {
             let p = open_project()?
-            match what { "" | "desktop" => dev(p, [])?, "--" => dev(p, args[2u64..args.len()])?, "android" => run_android(p)?, "ios" => run_ios(p)?, "web" => run_web(p)?, _ => fail unknown(what) }
+            match what { "" | "desktop" => dev(p, [])?, "--" => dev(p, args[2u64..args.len()])?, "android" => run_android(p)?, "ios" => run_ios(p)?, "web" => run_web(p)?, "server" => server("run")?, _ => fail unknown(what) }
         }
         "build" => {
             let p = open_project()?
@@ -52,6 +54,7 @@ fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.s
             }
         }
         "test" => { let _ = open_project()?; call(["blood", "test", "app"])? }
+        "check" => check()?
         "doctor" => doctor()
         "help" | "-h" | "--help" => say(HELP)
         "-V" | "--version" => say(VERSION)
@@ -59,4 +62,4 @@ fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.s
     }
 }
 
-fn unknown(what: str) -> Stop { Stop { why: "unknown platform `$what`: use desktop, android, ios or web" } }
+fn unknown(what: str) -> Stop { Stop { why: "unknown platform `$what`: use desktop, android, ios, web, or server with dev" } }
