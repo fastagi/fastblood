@@ -1,0 +1,30 @@
+/// An app for the iPhone simulator, built with Xcode's command-line tools.
+namespace bloodship
+
+pub fn build_ios(c: Config) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Stop, std.sys.IoError } {
+    if system() != "Darwin" { fail Stop { why: "building for iPhone needs a Mac with Xcode" } }
+    let dir = "build/ios"
+    let app = "$dir/${plain(c.name)}.app"
+    if there(dir) { std.sys.Fs.remove_tree(dir)? }
+    std.sys.Fs.make_dir_all(app)?
+    call(["blood", "build", "ios", "--emit", "staticlib", "--target", "ios-sim-arm64", "--emit-header", "$dir/BloodApp.h", "-o", "$dir/libapp.a"])?
+    let n = ".ship/ios/native"
+    let cc: Vec<str> = ["xcrun", "--sdk", "iphonesimulator", "clang", "-std=c23", "-fobjc-arc", "-O2",
+        "-target", "arm64-apple-ios17.4-simulator", "-I", dir, "-I", n, "-I", "$n/mac",
+        ".ship/ios/main.m", "$n/BloodViewController.m", "$n/mac/metal_mac.m", "$dir/libapp.a", "-o", "$app/app"]
+    for f in ["UIKit", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers", "CoreVideo", "IOSurface"] {
+        cc.push("-framework")
+        cc.push(f.clone())
+    }
+    call(cc)?
+    std.sys.write_text("$app/Info.plist", plist(c, "  <key>UILaunchScreen</key><dict/>\n  <key>MinimumOSVersion</key><string>17.4</string>\n"))?
+    say("Built $app (for the simulator only)")
+    app
+}
+
+pub fn run_ios(c: Config) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Stop, std.sys.IoError } {
+    let app = build_ios(c)?
+    // Without a booted simulator, `simctl install booted` says so.
+    call(["xcrun", "simctl", "install", "booted", app])?
+    call(["xcrun", "simctl", "launch", "booted", c.id.clone()])?
+}

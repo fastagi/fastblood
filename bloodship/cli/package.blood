@@ -1,0 +1,5 @@
+/// The `bloodship` command.
+Package {
+    name: "bloodship"
+    entry: "bloodship.main"
+}
