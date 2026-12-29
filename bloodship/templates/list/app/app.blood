@@ -1,0 +1,63 @@
+/// A long list read from `assets/items.txt`, with a search box. Put your own lines in that file.
+namespace app
+
+@derive(std.Json)
+pub struct State {
+    pub query: str = ""
+    pub at: ship.Scroll = ship.Scroll {}
+    /// Read again each time the app starts, so it is not saved.
+    pub items: ship.Live<Vec<str>> = ship.Live.new()
+    /// The numbers of the items that match `query`.
+    pub found: ship.Live<Vec<u64>> = ship.Live.new()
+    pub note: ship.Live<str> = ship.Live.new()
+}
+
+pub enum Msg { Query(str), Moved(ship.Scroll), Device(ship.Answer) }
+
+pub fn State.new() -> State { State {} }
+
+pub fn begin(mut s: State, start: ship.Start, mut fx: ship.Fx<Msg>) {
+    // `bloodship dev -- 42` searches for 42 at once.
+    if start.args.len() > 0 { s.query = start.args[0].clone() }
+    s.note.it = "正在读取…"
+    fx.asset("items.txt")
+}
+
+pub fn look(_s: State, e: ship.Env) -> ship.Env { ship.Env { ..e } }
+
+pub fn draw(s: State, e: ship.Env, mut v: ui.View<Msg>) {
+    let t = e.colors()
+    let line = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
+    let small = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    ship.sheet(mut v, e, "列表") { mut v =>
+        ship.field(mut v, e, "query", "搜索", s.query) { move q => Msg.Query(move q) }
+        v.text_box("note", s.note.it, .Fill, .Hug, small)
+        ship.rows(mut v, e, "items", s.at, s.found.it.len(), e.target(), { at => Msg.Moved(at) }) { mut v, i =>
+            v.text_box("line", s.items.it[s.found.it[i]], .Fill, .Hug, line)
+        }
+    }
+}
+
+fn search(mut s: State) {
+    s.found.it.clear()
+    for i in 0..s.items.it.len() { if s.query.is_empty() || s.items.it[i].contains(s.query) { s.found.it.push(i) } }
+    s.note.it = "${s.found.it.len()} 项"
+}
+
+pub fn on(mut s: State, move msg: Msg, mut _fx: ship.Fx<Msg>) {
+    match move msg {
+        .Query(q) => { s.query = move q; s.at = ship.Scroll {}; search(mut s) }
+        .Moved(at) => s.at = at
+        .Device(.Asset { bytes, .. }) => {
+            let text = std.text.from_utf8_slice(bytes.view_of()) catch { _ => { s.note.it = "items.txt 不是 UTF-8 文本"; return } }
+            s.items.it.clear()
+            for l in text.split("\n") { if !l.is_empty() { s.items.it.push(l.clone()) } }
+            search(mut s)
+        }
+        .Device(.No { why, .. }) => s.note.it = match why {
+            .Unsupported => "这个平台还不能读取数据文件"
+            .Missing => "找不到 assets/items.txt"
+            .Failed => "读取 items.txt 失败"
+        }
+    }
+}

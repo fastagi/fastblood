@@ -1,0 +1,95 @@
+/// The functions `BloodView` calls, on its own thread. See Blood's `pkg/ui/android/AndroidApp.h`.
+namespace android
+
+extern service Bridge { fn register(vm: u64) -> i32 = "blood_android_register_view" }
+
+struct Live {
+    model: runtime.Model
+    surface: ui.android.Surface<app.Msg>
+    /// Android's own text box, laid over the field in focus so every keyboard works in it.
+    editor: ui.android.Editor = ui.android.Editor {}
+    field: ui.Id = ui.Id.none()
+}
+
+@export("JNI_OnLoad")
+pub fn load(vm: u64, _reserved: u64) -> i32 needs { Bridge } { Bridge.register(vm) }
+
+@export("blood_android_open")
+pub fn open(saved: [u8]) -> u64 {
+    let s = Live { model: runtime.Model.open(.Android, saved, []), surface: ui.android.Surface.new<app.Msg>(256, .Light) }
+    runtime.deliver(mut s.surface.inner.window, mut s.model, runtime.wake())
+    std.hot.box_new<Live>(move s)
+}
+
+@export("blood_android_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Live>(handle) }
+
+@export("blood_android_snapshot")
+pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(s) = std.hot.try_box_take<Live>(handle) else { return 0 }
+    defer { std.hot.box_put<Live>(handle, move s) }
+    ship.save<app.State>(s.model.state, mut out)
+}
+
+@export("blood_android_editor")
+pub fn editor(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(s) = std.hot.try_box_take<Live>(handle) else { return 0 }
+    defer { std.hot.box_put<Live>(handle, move s) }
+    s.editor.write(s.surface, s.field, mut out)
+}
+
+@export("blood_android_event")
+pub fn event(
+    handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, data: [u8],
+) -> u32 needs { ui.WindowHost } {
+    let .Some(s) = std.hot.try_box_take<Live>(handle) else { return 0 }
+    defer { std.hot.box_put<Live>(handle, move s) }
+    s.surface.inner.window.prefer(if reduce_motion { .Reduced } else { .Full })
+    let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+    match kind {
+        ui.android.EV_EDGES => {
+            if ui.android.Edges.decode(data) is .Some(edges) {
+                let i = edges.combined()
+                s.model.env.safe = ui.Insets { left: i.left, top: i.top, right: i.right, bottom: i.bottom }
+                s.surface.inner.window.invalidate()
+            }
+        }
+        ui.android.EV_EDIT => {
+            if s.editor.receive(s.field, ev, data) {
+                let text = s.editor.value.clone()
+                runtime.replace(mut s.surface.inner.window, mut s.model, text)
+            }
+        }
+        ui.android.EV_SUBMIT => s.surface.inner.window.input_with(mut s.model, .Focus { id: ui.Id.none() }, runtime.draw, runtime.on)
+        ui.engine.EV_TICK => {
+            s.route(ev)
+            s.surface.step(s.model, handle)
+            s.place_editor()
+            s.surface.show(handle)
+        }
+        _ => s.route(ev)
+    }
+    // The clipboard and `assets/` come later on Android. Until then the app is told so.
+    runtime.refuse(mut s.surface.inner.window, mut s.model)
+    let flags = s.surface.requests(if s.field.is_none() { 0 } else { 1 }, s.model.dirty)
+    s.model.dirty = false
+    flags
+}
+
+fn Live.route(mut s: Live, ev: ui.engine.HostEvent) {
+    ui.android.route_with(mut s.surface.inner.window, mut s.model, ev, runtime.draw, runtime.on)
+}
+
+/// Lays the text box over the field in focus. The app may have changed the text since the last edit.
+fn Live.place_editor(mut s: Live) {
+    let .Some(t) = runtime.typing(s.surface.inner.window) else { s.field = ui.Id.none(); return }
+    if t.id != s.field || t.text != s.editor.value {
+        s.field = t.id
+        let end = t.text.len()
+        s.editor.set(t.text.clone(), end, end)
+    }
+    s.editor.size = 15.0
+    s.editor.line_height = 20.0
+    s.editor.rgb = if s.model.dark() { 0xf2f2f2 } else { 0x1a1a1a }
+    let _ = s.surface.overlay(t.id)
+}

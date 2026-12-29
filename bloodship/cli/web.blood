@@ -10,14 +10,15 @@ pub fn build_web(c: Config) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, 
     copy_tree(".ship/web/js", "build/web")?
     let _ = std.sys.Fs.copy_file(".ship/web/window.js", "build/web/window.js")?
     call(["env", "BLOOD_CC=${compiler() ?? "clang"}", "blood", "build", "web", "--emit", "cdylib", "--target", "wasm32-unknown", "-o", "build/web/surface.wasm"])?
+    put_assets("build/web/assets")?
     std.sys.write_text("build/web/index.html", page(c))?
     // Blood writes files only their owner may read, and a web server is often someone else.
-    call(["chmod", "644", "build/web/index.html"])?
+    call(["chmod", "-R", "a+rX", "build/web"])?
 }
 
 pub fn page(c: Config) -> str {
     "<!doctype html>
-<html lang=\"${c.language}\">
+<html lang=\"${c.language}\" data-app=\"${c.id}\">
 <meta charset=\"utf-8\">
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">
 <title>${c.name}</title>
@@ -39,9 +40,9 @@ pub fn page(c: Config) -> str {
 "
 }
 
-/// Serves the page on this computer and builds it again when a file in `app/` changes.
+/// Serves the page on this computer and builds it again when a file in `app/` or `assets/` changes.
 pub fn run_web(c: Config) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { Stop, std.sys.IoError } {
-    let seen = stamp("app")
+    let seen = app_stamp()
     build_web(c)?
     let cmd = std.sys.command("python3")
     cmd.args = ["-m", "http.server", "8420", "--bind", "127.0.0.1", "--directory", "build/web"]
@@ -52,7 +53,7 @@ pub fn run_web(c: Config) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, st
     while true {
         std.time.sleep(std.time.millis(300))
         if (server.try_wait() catch { _ => .None }) is .Some(_) { break }
-        let now = stamp("app")
+        let now = app_stamp()
         if now == seen { continue }
         seen = now
         try { build_web(c)?; say("Updated: reload the page.") } catch { Stop { why } => say("$why. The page stays as it was."), std.sys.IoError { path, kind } => say("$path: $kind") }

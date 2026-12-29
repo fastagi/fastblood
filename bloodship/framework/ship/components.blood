@@ -58,15 +58,23 @@ priv fn tab<Msg>(mut v: ui.View<Msg>, e: Env, label: str, i: u64, on: bool, move
 
 /// A titled page that scrolls.
 pub fn page<Msg>(mut v: ui.View<Msg>, e: Env, title: str, body: |mut ui.View<Msg>| -> ()) {
+    v.scroll("page", ui.Box { h: .Fill }) { mut v => titled(mut v, e, title, .Hug) { mut v => body(mut v) } }
+}
+
+/// A titled page that fills the window and doesn't scroll, for `rows`, which scrolls itself.
+pub fn sheet<Msg>(mut v: ui.View<Msg>, e: Env, title: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col("page", ui.Box { h: .Fill }) { mut v => titled(mut v, e, title, .Fill) { mut v => body(mut v) } }
+}
+
+@inline
+priv fn titled<Msg>(mut v: ui.View<Msg>, e: Env, title: str, h: ui.Sizing, body: |mut ui.View<Msg>| -> ()) {
     let t = e.colors()
     let pad = v.style(ui.Style { pad: if e.size is .Compact { ui.Insets.all(16.0) } else { ui.Insets.all(28.0) } })
     let head = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(28.0, ui.FACE_BOLD) })
-    v.scroll("page", ui.Box { h: .Fill }) { mut v =>
-        v.col("body", ui.Box { gap: 20.0, style: pad }) { mut v =>
-            v.text_box("title", title, .Fill, .Hug, head)
-            v.describe_heading()
-            body(mut v)
-        }
+    v.col("body", ui.Box { h, gap: 20.0, style: pad }) { mut v =>
+        v.text_box("title", title, .Fill, .Hug, head)
+        v.describe_heading()
+        body(mut v)
     }
 }
 
@@ -174,7 +182,8 @@ pub fn field<Msg>(mut v: ui.View<Msg>, e: Env, key: str, hint: str, value: str, 
     let t = e.colors()
     let st = v.style(ui.Style {
         radius: 10.0, pad: ui.Insets.xy(12.0, 8.0), border_w: 1.0
-        bg: .Some(t.surface), border: .Some(t.border), color: .Some(t.text)
+        bg: .Some(t.surface), border: .Some(t.border), caret_ink: .Some(e.accent)
+        color: .Some(if value.is_empty() { t.muted.with_alpha(0.7) } else { t.text })
         font: ui.Font.sized(15.0, ui.FACE_REGULAR)
     })
     v.field(key, hint, value, ui.FieldSpec { h: .Fixed(e.target()), style: st }) { move x => send(move x) }

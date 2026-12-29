@@ -49,13 +49,13 @@ pub fn parse(text: str) -> Config fails { Stop } {
     c
 }
 
-/// The folder with `framework/` and `template/`, next to the `bin/` this program is in.
+/// The folder with `framework/` and `templates/`, next to the `bin/` this program is in.
 pub fn home() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Stop } {
     if std.sys.Env.var("BLOODSHIP_HOME") is .Some(h) { return h.clone() }
     try {
         let me = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
         let h = std.path.parent(std.path.parent(me)?)?
-        if there("$h/framework/ship") { return h }
+        if there("$h/framework/hosts") { return h }
     } catch { _ => () }
     fail Stop { why: "can't find Bloodship's framework folder: set BLOODSHIP_HOME to the folder you cloned" }
 }
@@ -76,10 +76,14 @@ pub fn desktop_config(c: Config) -> str {
 namespace desktop
 
 const TITLE: str = \"${c.name}\"
+const ID: str = \"${c.id}\"
 const WIDTH: f32 = ${c.window.width}.0
 const HEIGHT: f32 = ${c.window.height}.0
 "
 }
+
+/// The framework's packages. In an app they lie side by side in `.ship/`.
+pub fn parts() -> Vec<str> { ["ship", "runtime", "hosts/desktop", "hosts/android", "hosts/ios", "hosts/web"] }
 
 /// Copies the framework into `.ship/`. The version file is written last, so a copy that was cut
 /// short is made again.
@@ -89,21 +93,57 @@ fn install(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { 
     let want = "$VERSION ${stamp("$from/framework")}"
     if (std.sys.Fs.read_text(mark) ?? "") == want && there("$dir/package.lock") { return }
     if there("$dir/.ship") { std.sys.Fs.remove_tree("$dir/.ship")? }
-    for part in ["ship", "desktop", "phone", "android", "ios", "web"] { copy_tree("$from/framework/$part", "$dir/.ship/$part")? }
+    for part in parts() { copy_files("$from/framework/$part", "$dir/.ship/${std.path.file_name(part) ?? part}", false)? }
     // The first time, this downloads Blood's UI library.
     lock(dir)?
     std.sys.write_text(mark, want)?
 }
 
-pub fn create(dir: str, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Stop, std.sys.IoError } {
-    if dir.is_empty() || dir.starts_with("-") { fail Stop { why: "say where: bloodship new my-app" } }
+/// The apps `new` can start from.
+pub fn templates() -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Stop } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list("${home()?}/templates") catch { _ => return [] } {
+        if e.kind is .Dir && !e.name.starts_with(".") { out.push(e.name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+pub struct New { pub dir: str = "", pub id: str = "", pub template: str = "tasks" }
+
+/// What comes after `new`.
+pub fn wanted(args: [str]) -> New fails { Stop } {
+    let n = New {}
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--id" || a == "--template" {
+            if i + 1 >= args.len() { fail Stop { why: "$a needs a value" } }
+            if a == "--id" { n.id = args[i + 1].clone() } else { n.template = args[i + 1].clone() }
+            i += 2
+            continue
+        }
+        if a.starts_with("-") { fail Stop { why: "new doesn't know $a" } }
+        if !n.dir.is_empty() { fail Stop { why: "new makes one app at a time" } }
+        n.dir = a.clone()
+        i += 1
+    }
+    if n.dir.is_empty() { fail Stop { why: "say where: bloodship new my-app" } }
+    n
+}
+
+pub fn create(n: New) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Stop, std.sys.IoError } {
+    let dir = n.dir
+    let id = n.id
+    let known = templates()?
+    if !(for k in known { if k == n.template { break true } } else { false }) { fail Stop { why: "no template `${n.template}`: see `bloodship help`" } }
     if there(dir) { fail Stop { why: "$dir is already there" } }
     let parts = dir.split("/")
     let name = parts[parts.len() - 1].clone()
     let c = Config { name: name.clone(), id: if id.is_empty() { "com.example.${plain(name)}" } else { id.clone() } }
     let text = std.json.format_pretty(std.json.encode<Config>(c)) catch { e => fail Stop { why: "$e" } }
     let _ = parse(text)?
-    copy_tree("${home()?}/template", dir)?
+    copy_tree("${home()?}/templates/${n.template}", dir)?
     std.sys.write_text("$dir/ship.json", "$text\n")?
     std.sys.write_text("$dir/.gitignore", ".ship/\n.blood/\nbuild/\n")?
     install(dir)?

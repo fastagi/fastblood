@@ -1,0 +1,42 @@
+/// The app's files on a computer: its saved state and the `assets/` it came with.
+namespace desktop
+
+/// The folder for this app's data, where the system wants it. `.None` if there is no home folder.
+pub fn data_dir(id: str) -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("BLOODSHIP_DATA") is .Some(d) && !d.is_empty() { return .Some(d.clone()) }
+    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    if home.is_empty() { return .None }
+    if std.os.target() is .MacOs { return .Some("$home/Library/Application Support/$id") }
+    if std.sys.Env.var("XDG_DATA_HOME") is .Some(d) && d.starts_with("/") { return .Some("$d/$id") }
+    .Some("$home/.local/share/$id")
+}
+
+/// What was saved, or nothing.
+pub fn read_saved(dir: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read("$dir/state.json") catch { _ => [] } }
+
+/// Writes beside the old file and then swaps, so a crash leaves the old state or the new one, never half.
+pub fn write_saved(dir: str, s: app.State) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/state.new", std.json.encode<app.State>(s))?
+    std.sys.Fs.rename("$dir/state.new", "$dir/state.json")?
+}
+
+/// Keeps a state this version can't read, so that a new version never destroys what people made.
+pub fn set_aside(dir: str) needs { std.sys.Fs } { std.sys.Fs.rename("$dir/state.json", "$dir/state.unreadable.json") catch { _ => {} } }
+
+/// The folder `assets/`: beside the program, in a Mac app's `Resources/`, or where `bloodship dev` says.
+pub fn assets_dir() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.Env.var("BLOODSHIP_ASSETS") is .Some(d) { return .Some(d.clone()) }
+    try {
+        let here = std.path.parent(std.sys.Fs.resolve(std.sys.Process.self_path()?)?)?
+        for d in ["$here/assets", "$here/../assets", "$here/../Resources/assets"] { if std.sys.Fs.exists(d)? { return .Some(d.clone()) } }
+    } catch { _ => return .None }
+    .None
+}
+
+pub fn read_asset(dir: Option<str>, name: str) -> ship.Answer needs { std.sys.Fs } {
+    let .Some(d) = dir else { return .No { name: name.clone(), why: .Missing } }
+    if !ship.good_asset(name) || !(std.sys.Fs.exists("$d/$name") ?? false) { return .No { name: name.clone(), why: .Missing } }
+    let bytes = std.sys.Fs.read("$d/$name") catch { _ => return .No { name: name.clone(), why: .Failed } }
+    .Asset { name: name.clone(), bytes: move bytes }
+}

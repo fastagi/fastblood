@@ -1,0 +1,85 @@
+/// What every host shares. A host owns one `Model`, passes `draw` and `on` to Blood's `ui`, and after
+/// each turn saves the state if it is `dirty` and answers the `asks`.
+namespace runtime
+
+pub struct Model {
+    pub state: app.State
+    pub env: ship.Env
+    /// The state changed since the host last saved it.
+    pub dirty: bool = false
+    /// Wishes the host has not answered yet, oldest first.
+    pub asks: Vec<ship.Ask> = []
+    /// What `begin` wants from Blood's `ui`. It waits for the window, see `WAKE`.
+    first: Vec<ui.Effect<app.Msg>> = []
+}
+
+/// The app with its saved state, or a new one if `saved` is empty or from a version that can't be
+/// read. `app.begin` has run, so the first picture is already right.
+pub fn Model.open(platform: ship.Platform, saved: [u8], args: Vec<str>) -> Model {
+    let old = ship.load<app.State>(saved)
+    let start = ship.Start { args: args.clone(), restored: old is .Some(_) }
+    let m = Model { state: move old ?? app.State.new(), env: ship.Env { platform } }
+    let fx = ship.Fx.new<app.Msg>()
+    app.begin(mut m.state, start, mut fx)
+    let c = m.settle(move fx)
+    c.drain { move e => m.first.push(move e) }
+    m
+}
+
+/// The host sends this once when the window is there, so that `begin`'s commands run in it.
+pub fn wake() -> app.Msg { app.Msg.Device(.No { name: WAKE, why: .Unsupported }) }
+
+/// No file can have this name.
+const WAKE: str = "\n"
+
+pub fn draw(m: Model, mut v: ui.View<app.Msg>) {
+    let e = m.env.at_width(v.width())
+    app.draw(m.state, app.look(m.state, e), mut v)
+}
+
+pub fn on(mut m: Model, move msg: app.Msg, move cmds: ui.Cmds<app.Msg>) -> ui.Cmds<app.Msg> {
+    let fx = ship.Fx<app.Msg> { ui: move cmds }
+    let first = std.mem.take(mut m.first)
+    for e in move first { fx.ui.push(move e) }
+    if msg is .Device(.No { name, .. }) && name == WAKE { return m.settle(move fx) }
+    app.on(mut m.state, move msg, mut fx)
+    m.dirty = true
+    m.settle(move fx)
+}
+
+fn Model.settle(mut m: Model, move fx: ship.Fx<app.Msg>) -> ui.Cmds<app.Msg> {
+    let ship.Fx { ui: cmds, asks } = move fx
+    for a in move asks { m.asks.push(move a) }
+    cmds
+}
+
+/// The wishes to answer now. Answering one may make the app wish for more.
+pub fn Model.take_asks(mut m: Model) -> Vec<ship.Ask> { std.mem.take(mut m.asks) }
+
+/// Hands the app a message that comes from the device, not from its window.
+pub fn deliver(mut w: ui.Scene<app.Msg>, mut m: Model, move msg: app.Msg) {
+    ui.dispatch_with(mut w, mut m, move msg, draw, on)
+}
+
+/// Answers every wish with "not on this platform", for a host that can't do any of them yet.
+pub fn refuse(mut w: ui.Scene<app.Msg>, mut m: Model) {
+    // An app that asks again each time it is refused must not hang the phone.
+    for _ in 0..8 {
+        let asks = m.take_asks()
+        if asks.is_empty() { break }
+        for a in move asks {
+            match move a {
+                .Clip { .. } => {}
+                .Asset { name } => deliver(mut w, mut m, app.Msg.Device(.No { name: move name, why: .Unsupported }))
+            }
+        }
+    }
+    m.asks.clear()
+}
+
+impl ui.App<app.Msg> for Model {
+    fn draw(s: Self, mut v: ui.View<app.Msg>) { draw(s, mut v) }
+    fn on(mut s: Self, msg: app.Msg, mut cmds: ui.Cmds<app.Msg>) { cmds = on(mut s, msg.clone(), std.mem.replace(mut cmds, ui.Cmds.new<app.Msg>())) }
+}
+
+pub fn Model.dark(m: Model) -> bool { app.look(m.state, m.env).theme is .Dark }

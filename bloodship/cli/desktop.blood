@@ -39,6 +39,15 @@ pub fn build_desktop(c: Config, finished: bool) -> str needs { std.sys.Fs, std.s
     out
 }
 
+/// The app's own files, for `fx.asset`. A file that was removed from `assets/` goes here too.
+pub fn put_assets(to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if there(to) { std.sys.Fs.remove_tree(to)? }
+    if there("assets") { copy_tree("assets", to)? }
+}
+
+/// Changes when the app's code or files do.
+pub fn app_stamp() -> u64 needs { std.sys.Fs } { mix(stamp("app"), stamp("assets")) }
+
 /// A folder to zip and send. Its script finds the library beside it and tells Fontconfig the app's
 /// language, because without one Blood's UI draws boxes for Chinese.
 fn bundle_linux(c: Config, program: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop, std.sys.IoError } {
@@ -47,9 +56,10 @@ fn bundle_linux(c: Config, program: str) needs { std.sys.Fs, std.sys.Process, st
     std.sys.Fs.make_dir_all("$dir/lib")?
     call(["cp", program.clone(), "$dir/lib/program"])?
     call(["cp", "/usr/local/lib/libwgpu_native.so", "$dir/lib/"])?
+    put_assets("$dir/assets")?
     std.sys.write_text("$dir/$name", "#!/bin/sh
 here=$$(dirname \"$$(readlink -f \"$$0\")\")
-LD_LIBRARY_PATH=\"$$here/lib\" FC_LANG=${c.language} exec \"$$here/lib/program\"
+LD_LIBRARY_PATH=\"$$here/lib\" FC_LANG=${c.language} exec \"$$here/lib/program\" \"$$@\"
 ")?
     call(["chmod", "755", "$dir/$name"])?
     say("Built $dir/ (start it with $dir/$name)")
@@ -60,6 +70,7 @@ fn bundle_mac(c: Config, program: str) needs { std.sys.Fs, std.sys.Process, std.
     let app = "build/desktop/${plain(c.name)}.app/Contents"
     std.sys.Fs.make_dir_all("$app/MacOS")?
     call(["cp", program.clone(), "$app/MacOS/app"])?
+    put_assets("$app/Resources/assets")?
     std.sys.write_text("$app/Info.plist", plist(c, ""))?
     say("Built build/desktop/${plain(c.name)}.app (not signed)")
 }
@@ -78,32 +89,34 @@ $more</dict></plist>
 "
 }
 
-/// Runs the app, and builds and starts it again when a file in `app/` changes.
-pub fn dev(c: Config) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { Stop, std.sys.IoError } {
-    let seen = stamp("app")
+/// Runs the app, and builds and starts it again when a file in `app/` or `assets/` changes. What people
+/// did in it stays, because the app saves its state.
+pub fn dev(c: Config, words: [str]) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { Stop, std.sys.IoError } {
+    let seen = app_stamp()
     let program = build_desktop(c, false)?
-    let child = start(c, program)?
+    let child = start(c, program, words)?
     say("Running. Save a file in app/ and the app starts again with it. Close the window to stop.")
     while true {
         std.time.sleep(std.time.millis(300))
         if (child.try_wait() catch { _ => .None }) is .Some(_) { break }
-        let now = stamp("app")
+        let now = app_stamp()
         if now == seen { continue }
         seen = now
         let ok = try { let _ = build_desktop(c, false)?; true } catch { Stop { why } => { say("$why. The app goes on as it was."); false }, std.sys.IoError { path, kind } => { say("$path: $kind"); false } }
         if ok {
             child.abort()
-            child = start(c, program)?
+            child = start(c, program, words)?
             say("Updated.")
         }
     }
     let _ = child.close_exit()?
 }
 
-fn start(c: Config, program: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+fn start(c: Config, program: str, words: [str]) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("env")
     // Fontconfig picks a font for Chinese only when it knows the language.
-    cmd.args = ["FC_LANG=${c.language}", program.clone()]
+    cmd.args = ["FC_LANG=${c.language}", "BLOODSHIP_ASSETS=assets", program.clone()]
+    for w in words { cmd.args.push(w.clone()) }
     std.sys.spawn_io(cmd, std.sys.SpawnOptions {
         stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true
     })?

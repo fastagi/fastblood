@@ -1,12 +1,14 @@
 /// `bloodship new | dev | build | test | doctor`.
 namespace bloodship
 
-pub const VERSION: str = "0.1.1"
+pub const VERSION: str = "0.2.0"
 
 const HELP: str = "bloodship ${VERSION}: one Blood codebase, desktop, mobile and web apps
 
-  bloodship new DIR [--id com.example.app]   create an app
+  bloodship new DIR [--id com.example.app] [--template tasks|list]
+                                             create an app
   bloodship dev [android|ios|web]            run it, and run it again after every change
+  bloodship dev -- WORDS                     run it on this computer and give it WORDS
   bloodship build [desktop|android|ios|web]  build it into build/
   bloodship test                             run its tests
   bloodship doctor                           what this computer can build, and what is missing
@@ -34,13 +36,10 @@ fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.s
     let verb = if args.len() > 0 { args[0].clone() } else { "help" }
     let what = if args.len() > 1 { args[1].clone() } else { "" }
     match verb {
-        "new" => {
-            let id = if args.len() > 3 && args[2] == "--id" { args[3].clone() } else { "" }
-            create(what, id)?
-        }
+        "new" => create(wanted(args[1u64..args.len()])?)?
         "dev" => {
             let p = open_project()?
-            match what { "" | "desktop" => dev(p)?, "android" => run_android(p)?, "ios" => run_ios(p)?, "web" => run_web(p)?, _ => fail unknown(what) }
+            match what { "" | "desktop" => dev(p, [])?, "--" => dev(p, args[2u64..args.len()])?, "android" => run_android(p)?, "ios" => run_ios(p)?, "web" => run_web(p)?, _ => fail unknown(what) }
         }
         "build" => {
             let p = open_project()?

@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["cli", "framework/ship", "framework/desktop", "framework/phone", "framework/android", "framework/ios", "framework/web", "template/app", "bench"]
+    members: ["cli", "framework/ship", "framework/runtime", "framework/hosts/*", "templates/tasks/app", "bench"]
 }

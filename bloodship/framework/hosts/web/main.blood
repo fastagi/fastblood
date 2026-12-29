@@ -1,0 +1,199 @@
+/// The browser host. `js/window.js` calls these functions and draws what they answer.
+namespace web
+
+struct Page {
+    model: runtime.Model
+    surface: ui.web.Surface<app.Msg>
+    /// The wish JavaScript is reading.
+    now: str = ""
+}
+
+@export("open_surface")
+pub fn open(width: f32, height: f32, reduced: bool) -> u64 {
+    std.hot.box_new<Page>(Page { model: runtime.Model.open(.Web, [], []), surface: ui.web.Surface.open<app.Msg>(width, height, reduced) })
+}
+
+/// Gives the app the state the browser kept. The page calls it once, before the first step, also
+/// when there is none.
+@export("page_begin")
+pub fn begin(handle: u64, saved: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model = runtime.Model.open(.Web, saved, [])
+    runtime.deliver(mut p.surface.win, mut p.model, runtime.wake())
+    true
+}
+
+@export("page_dirty")
+pub fn dirty(handle: u64) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.dirty
+}
+
+/// Writes the state for the browser to keep and answers its length. Answers 0 if it hasn't changed.
+/// It writes only when it fits, so the page may have to ask again with more room.
+@export("page_save")
+pub fn save(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    if !p.model.dirty { return 0 }
+    let n = ship.save<app.State>(p.model.state, mut out)
+    if n <= out.len() { p.model.dirty = false }
+    n.to_u32()
+}
+
+/// Writes the next wish as `clip` or `asset`, a line break and its text, and answers the length.
+/// Answers 0 when there is none left. Like `page_save` it writes only when it fits.
+@export("page_ask")
+pub fn ask(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    if p.now.is_empty() {
+        if p.model.asks.is_empty() { return 0 }
+        let next = p.model.asks.remove(0) catch { _ => return 0 }
+        p.now = match next { .Clip { text } => "clip\n$text", .Asset { name } => "asset\n$name" }
+    }
+    let n = p.now.len()
+    if n <= out.len() {
+        for i in 0..n { out[i] = p.now.byte(i) }
+        p.now = ""
+    }
+    n.to_u32()
+}
+
+/// Brings the app a file it wished for: its name, a line break, then its bytes. `ok` is false if the
+/// server has no such file.
+@export("page_answer")
+pub fn answer(handle: u64, ok: bool, data: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let cut: u64 = 0
+    while cut < data.len() && data[cut] != 10 { cut += 1 }
+    let name = std.text.from_utf8_slice(data[0u64..cut]) catch { _ => return false }
+    let from = std.num.min(cut + 1, data.len())
+    let a: ship.Answer = if ok { .Asset { name, bytes: data[from..data.len()].to_vec() } } else { .No { name, why: .Missing } }
+    runtime.deliver(mut p.surface.win, mut p.model, app.Msg.Device(move a))
+    true
+}
+
+/// Whether the page is dark, so the browser's text fields can match it.
+@export("page_dark")
+pub fn dark(handle: u64) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.dark()
+}
+
+@export("close_surface")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Page>(handle) }
+
+@export("step_surface")
+pub fn step(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    ui.web.write_header(p.surface.step_with(mut p.model, now_ns, kind, mods, a, b, runtime.draw, runtime.on), mut header)
+}
+
+@export("edit_surface")
+pub fn edit(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.surface.edit_with(mut p.model, id, time_ns, basis, command, anchor, caret, data, runtime.draw, runtime.on)
+}
+
+@export("read_surface_text")
+pub fn read_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_text(mut out[0u64..len])
+}
+
+@export("read_surface_quads")
+pub fn read_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_quads(mut out[0u64..len])
+}
+
+@export("read_surface_tris")
+pub fn read_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_tris(mut out[0u64..len])
+}
+
+@export("read_surface_icons")
+pub fn read_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_icons(mut out[0u64..len])
+}
+
+@export("read_surface_runs")
+pub fn read_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_runs(mut out[0u64..len])
+}
+
+@export("read_surface_glyphs")
+pub fn read_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_glyphs(mut out[0u64..len])
+}
+
+@export("read_surface_strokes")
+pub fn read_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_strokes(mut out[0u64..len])
+}
+
+@export("read_surface_images")
+pub fn read_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_images(mut out[0u64..len])
+}
+
+@export("read_surface_clips")
+pub fn read_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_clips(mut out[0u64..len])
+}
+
+@export("read_surface_controls")
+pub fn read_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_controls(mut out[0u64..len])
+}
+
+@export("read_surface_names")
+pub fn read_names(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_names(mut out[0u64..len])
+}
+
+@export("read_surface_surfaces")
+pub fn read_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let len = out.len()
+    p.surface.copy_surfaces(mut out[0u64..len])
+}

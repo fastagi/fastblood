@@ -26,3 +26,20 @@ test "a newer version has a higher Android version code" {
     assert bloodship.version_code("1.0.0") > bloodship.version_code("0.99.99")
     assert bloodship.version_code("0") == 1
 }
+
+test "new takes its options in any order" {
+    let n = bloodship.wanted(["--template", "list", "notes", "--id", "com.example.notes"])?
+    assert n.dir == "notes" && n.template == "list" && n.id == "com.example.notes"
+    assert bloodship.wanted(["notes"])?.template == "tasks"
+    let none: Vec<str> = []
+    assert (try bloodship.wanted(none.view_of())).is_err()
+    assert (try bloodship.wanted(["notes", "--id"])).is_err()
+    assert (try bloodship.wanted(["notes", "--ide", "x"])).is_err()
+    assert (try bloodship.wanted(["a", "b"])).is_err()
+}
+
+test "each app has a place of its own for what it keeps" {
+    let c = bloodship.parse("{\"name\":\"笔记\",\"id\":\"com.example.notes\"}")?
+    assert bloodship.desktop_config(c).contains("ID: str = \"com.example.notes\"")
+    assert bloodship.page(c).contains("data-app=\"com.example.notes\"")
+}
