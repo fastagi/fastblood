@@ -13,12 +13,23 @@ test "a folder's name becomes a usable ID" {
     assert fastblood.good_id("com.example.${fastblood.plain("9 lives")}")
 }
 
+test "an app with a Chinese name gets its program's name from the ID" {
+    assert fastblood.file_name(fastblood.parse("{\"name\":\"离线词典\",\"id\":\"com.example.cidian\"}")?) == "cidian"
+    assert fastblood.file_name(fastblood.parse("{\"name\":\"My notes\",\"id\":\"com.example.x\"}")?) == "mynotes"
+}
+
 test "fastblood.json fills in what is left out and refuses what phones refuse" {
     let c = fastblood.parse("{\"name\":\"笔记\",\"id\":\"com.example.notes\"}")?
     assert c.window.width == 900 && c.version == "0.1.0" && c.language == "zh-CN"
     assert (try fastblood.parse("{\"name\":\"a\",\"id\":\"notes\"}")).is_err()
     assert (try fastblood.parse("{\"name\":\"a<b\",\"id\":\"a.b\"}")).is_err()
     assert (try fastblood.parse("not json")).is_err()
+}
+
+test "the window can't be made smaller than the app says" {
+    let c = fastblood.parse("{\"name\":\"a\",\"id\":\"a.b\",\"window\":{\"min_width\":360}}")?
+    assert c.window.width == 900 && c.window.min_width == 360 && c.window.min_height == 320
+    assert fastblood.desktop_config(c).contains("MIN_WIDTH: f32 = 360.0")
 }
 
 test "a newer version has a higher Android version code" {

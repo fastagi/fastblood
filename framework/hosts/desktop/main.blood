@@ -23,9 +23,10 @@ pub fn main() -> u8 {
         defer r.close()
         let last_save: u64 = 0
         let woken = false
+        let front = false
         while r.next(mut m,
             { m, mut sh => sh.window_with(ui.app.MAIN, TITLE, ui.app.WindowSpec {
-                kind: .Standard { initial_size: ui.Size { w: WIDTH, h: HEIGHT }, min: .Some(ui.Size { w: 320.0, h: 320.0 }) }
+                kind: .Standard { initial_size: ui.Size { w: WIDTH, h: HEIGHT }, min: .Some(ui.Size { w: MIN_WIDTH, h: MIN_HEIGHT }) }
                 theme: if m.dark() { .Dark } else { .Light }
             }) },
             { _, m, mut v => runtime.draw(m, mut v) },
@@ -35,9 +36,18 @@ pub fn main() -> u8 {
                 woken = true
                 let _ = r.send(mut m, ui.app.MAIN, runtime.wake(), { mut m, move x, mut c => on(mut m, move x, mut c) })
             }
+            let now_front = if r.window(ui.app.MAIN) is .Some(w) { w.focused } else { false }
+            if now_front && !front {
+                let _ = r.send(mut m, ui.app.MAIN, app.Msg.Device(.Front), { mut m, move x, mut c => on(mut m, move x, mut c) })
+            }
+            front = now_front
             for a in m.take_asks() {
                 match a {
                     .Clip { text } => { let _ = ui.WindowHost.clipboard_write(r.window_handle(ui.app.MAIN), std.bytes.of_str(text)) }
+                    .Paste => {
+                        let text = ui.engine.host_clipboard_read(r.window_handle(ui.app.MAIN)) ?? ""
+                        let _ = r.send(mut m, ui.app.MAIN, app.Msg.Device(.Pasted { text }), { mut m, move x, mut c => on(mut m, move x, mut c) })
+                    }
                     .Asset { name } => {
                         let _ = r.send(mut m, ui.app.MAIN, app.Msg.Device(read_asset(assets, name)), { mut m, move x, mut c => on(mut m, move x, mut c) })
                     }

@@ -44,8 +44,11 @@ fastblood build           # 或 build android、build ios、build web
 | 写法 | 作用 | Linux、Mac | 浏览器 | 手机 |
 |---|---|---|---|---|
 | `fx.clip(text)` | 复制文字 | 有 | 有 | 还没有，不起作用 |
+| `fx.paste()` | 读剪贴板，结果是 `Msg.Device(.Pasted { text })`。只在用户要求时用 | 有 | 回答 `Unsupported` | 回答 `Unsupported` |
 | `fx.asset("words.txt")` | 读 `assets/` 里的文件，结果作为 `Msg.Device` 回来 | 有 | 有 | 还没有，回答 `Unsupported` |
 | `fx.ui.focus(..)`、`fx.ui.after(..)` | Blood 自带的界面命令 | 有 | 有 | 有 |
+
+在电脑上，用户来到窗口时，应用会收到 `Msg.Device(.Front)`。
 
 ## 组件
 

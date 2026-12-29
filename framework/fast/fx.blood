@@ -23,11 +23,17 @@ pub enum Ask {
     Clip { text: str }
     /// Reads a file of the app's `assets/` folder.
     Asset { name: str }
+    /// Reads the text on the clipboard.
+    Paste
 }
 
-/// The answer to an `Ask`. It comes to `on` as `Msg.Device(answer)`.
+/// What the device tells the app. It comes to `on` as `Msg.Device(answer)`.
 pub enum Answer {
     Asset { name: str, bytes: Vec<u8> }
+    /// The text on the clipboard. An empty clipboard, or one with a picture, gives an empty text.
+    Pasted { text: str }
+    /// Nobody asked for this one: the person has just come to the app's window. Only on computers.
+    Front
     /// The wish `name` could not be answered.
     No { name: str, why: Trouble }
 }
@@ -41,6 +47,10 @@ pub struct Fx<Msg> {
 pub fn Fx.new<Msg>() -> Fx<Msg> { Fx<Msg> { ui: ui.Cmds.new<Msg>() } }
 
 pub fn Fx.clip<Msg>(mut fx: Fx<Msg>, text: str) { fx.asks.push(.Clip { text: text.clone() }) }
+
+/// Reads the clipboard. People copy passwords too, so do this only when they asked for it, for example
+/// with a setting they turned on. The answer is `Pasted`, or `No` with the name `clipboard`.
+pub fn Fx.paste<Msg>(mut fx: Fx<Msg>) { fx.asks.push(.Paste) }
 
 /// `name` is a path inside `assets/`, such as `words.txt` or `en/words.txt`.
 pub fn Fx.asset<Msg>(mut fx: Fx<Msg>, name: str) { fx.asks.push(.Asset { name: name.clone() }) }

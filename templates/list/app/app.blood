@@ -59,5 +59,6 @@ pub fn on(mut s: State, move msg: Msg, mut _fx: fast.Fx<Msg>) {
             .Missing => "找不到 assets/items.txt"
             .Failed => "读取 items.txt 失败"
         }
+        .Device(_) => {}
     }
 }

@@ -31,10 +31,10 @@ pub fn build_desktop(c: Config, finished: bool) -> str needs { std.sys.Fs, std.s
     let os = system()
     if os == "Linux" && missing_on_linux() is .Some(what) { fail Stop { why: "missing $what" } }
     std.sys.Fs.make_dir_all("build/desktop")?
-    let out = "build/desktop/${plain(c.name)}"
+    let out = "build/desktop/${file_name(c)}"
     if os == "Linux" { call(["env", "BLOOD_CC=${compiler() ?? "clang"}", "blood", "build", "desktop.main", "-o", out.clone()])? }
     else { call(["blood", "build", "desktop.main", "-o", out.clone()])? }
-    if finished && os == "Darwin" { bundle_mac(c, out)?; return "build/desktop/${plain(c.name)}.app" }
+    if finished && os == "Darwin" { bundle_mac(c, out)?; return "build/desktop/${file_name(c)}.app" }
     if finished && os == "Linux" { bundle_linux(c, out)? }
     out
 }
@@ -51,7 +51,7 @@ pub fn app_stamp() -> u64 needs { std.sys.Fs } { mix(stamp("app"), stamp("assets
 /// A folder to zip and send. Its script finds the library beside it and tells Fontconfig the app's
 /// language, because without one Blood's UI draws boxes for Chinese.
 fn bundle_linux(c: Config, program: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop, std.sys.IoError } {
-    let name = plain(c.name)
+    let name = file_name(c)
     let dir = "build/desktop/$name-linux"
     std.sys.Fs.make_dir_all("$dir/lib")?
     call(["cp", program.clone(), "$dir/lib/program"])?
@@ -67,12 +67,12 @@ LD_LIBRARY_PATH=\"$$here/lib\" FC_LANG=${c.language} exec \"$$here/lib/program\"
 
 /// A Mac app is a folder. This one is not signed, so it opens on this Mac only.
 fn bundle_mac(c: Config, program: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop, std.sys.IoError } {
-    let app = "build/desktop/${plain(c.name)}.app/Contents"
+    let app = "build/desktop/${file_name(c)}.app/Contents"
     std.sys.Fs.make_dir_all("$app/MacOS")?
     call(["cp", program.clone(), "$app/MacOS/app"])?
     put_assets("$app/Resources/assets")?
     std.sys.write_text("$app/Info.plist", plist(c, ""))?
-    say("Built build/desktop/${plain(c.name)}.app (not signed)")
+    say("Built build/desktop/${file_name(c)}.app (not signed)")
 }
 
 pub fn plist(c: Config, more: str) -> str {

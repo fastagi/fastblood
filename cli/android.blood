@@ -72,7 +72,7 @@ pub fn build_android(c: Config) -> str needs { std.sys.Fs, std.sys.Process, std.
     std.sys.write_text("$dir/AndroidManifest.xml", manifest(c))?
     call(["${sdk.tools}/aapt2", "link", "--manifest", "$dir/AndroidManifest.xml", "-I", sdk.jar.clone(), "-o", "$dir/raw.apk"])?
     call(["jar", "--update", "--no-manifest", "--file", "$dir/raw.apk", "-C", "$dir/apk", "."])?
-    let out = "$dir/${plain(c.name)}.apk"
+    let out = "$dir/${file_name(c)}.apk"
     call(["${sdk.tools}/zipalign", "-f", "4", "$dir/raw.apk", out.clone()])?
     let key = "${std.sys.Env.var("HOME") ?? "."}/.android/debug.keystore"
     if !there(key) {

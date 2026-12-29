@@ -1,5 +1,9 @@
 # 升级
 
+## 0.2.0 之后
+
+`fast.Answer` 多了 `Pasted` 和 `Front`。如果你的 `on` 逐个列出了 `Msg.Device` 的情况，编译器会提示漏了，加一行 `.Device(_) => {}` 就行。
+
 ## 0.1 到 0.2
 
 名字从 Bloodship 改成了 FastBlood，应用的写法也有改动。旧应用按下面改：
