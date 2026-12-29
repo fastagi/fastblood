@@ -1,0 +1,62 @@
+/// The desktop host: one window, the state kept on disk, and the app's wishes answered.
+namespace desktop
+
+/// Typing changes the state with every key. The disk gets it at most this often.
+const SAVE_MS: u64 = 500
+
+fn on(mut m: runtime.Model, move msg: app.Msg, mut c: ui.Cmds<app.Msg>) {
+    c = runtime.on(mut m, move msg, std.mem.replace(mut c, ui.Cmds.new<app.Msg>()))
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let dir = data_dir(ID)
+        let saved = if dir is .Some(d) { read_saved(d) } else { [] }
+        let restored = fast.load<app.State>(saved.view_of()) is .Some(_)
+        if !restored && !saved.is_empty() && dir is .Some(d) {
+            std.sys.Stdio.eprintln("The saved state is from another version. It is kept as $d/state.unreadable.json.")
+            set_aside(d)
+        }
+        let assets = assets_dir()
+        let m = runtime.Model.open(.Desktop, saved.view_of(), std.os.args())
+        let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
+        defer r.close()
+        let last_save: u64 = 0
+        let woken = false
+        while r.next(mut m,
+            { m, mut sh => sh.window_with(ui.app.MAIN, TITLE, ui.app.WindowSpec {
+                kind: .Standard { initial_size: ui.Size { w: WIDTH, h: HEIGHT }, min: .Some(ui.Size { w: 320.0, h: 320.0 }) }
+                theme: if m.dark() { .Dark } else { .Light }
+            }) },
+            { _, m, mut v => runtime.draw(m, mut v) },
+            { mut m, move x, mut c => on(mut m, move x, mut c) },
+        ) {
+            if !woken {
+                woken = true
+                let _ = r.send(mut m, ui.app.MAIN, runtime.wake(), { mut m, move x, mut c => on(mut m, move x, mut c) })
+            }
+            for a in m.take_asks() {
+                match a {
+                    .Clip { text } => { let _ = ui.WindowHost.clipboard_write(r.window_handle(ui.app.MAIN), std.bytes.of_str(text)) }
+                    .Asset { name } => {
+                        let _ = r.send(mut m, ui.app.MAIN, app.Msg.Device(read_asset(assets, name)), { mut m, move x, mut c => on(mut m, move x, mut c) })
+                    }
+                }
+            }
+            let now = r.now_ns()
+            if m.dirty && dir is .Some(d) && now - last_save >= SAVE_MS * 1_000_000 {
+                last_save = now
+                m.dirty = false
+                keep(d, m.state)
+            }
+            r.set_idle_wait_ms(if m.dirty { SAVE_MS } else { ui.app.DEFAULT_IDLE_WAIT_MS })
+        }
+        if m.dirty && dir is .Some(d) { keep(d, m.state) }
+        if r.open_error_count() > 0 { return 2 }
+        0
+    }
+}
+
+fn keep(dir: str, s: app.State) needs { std.sys.Fs, std.sys.Stdio } {
+    write_saved(dir, s) catch { std.sys.IoError { path, kind, .. } => std.sys.Stdio.eprintln("Can't save to $path: $kind") }
+}

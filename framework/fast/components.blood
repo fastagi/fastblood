@@ -1,0 +1,190 @@
+/// Components that fit a finger on a phone and a pointer on a desktop.
+namespace fast
+
+/// A page in `nav` and the message that opens it.
+pub struct Tab<Msg> { pub label: str, pub msg: Msg }
+
+/// The app's frame. Compact shows `tabs` along the bottom, Regular as a sidebar.
+pub fn nav<Msg: std.Clone>(
+    mut v: ui.View<Msg>, e: Env, tabs: [Tab<Msg>], active: u64, body: |mut ui.View<Msg>| -> (),
+) {
+    let t = e.colors()
+    let compact = e.size is .Compact
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: e.safe })
+    let line = v.style(ui.Style { bg: .Some(t.border) })
+    let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) })
+    // Both layouts share one body call, so the page keeps its identity and scroll position on resize.
+    let g = if compact { v.open_col("nav", ui.Box { h: .Fill, style: root }) } else { v.open_row("nav", ui.Box { h: .Fill, style: root }) }
+    defer v.end(move g)
+    if !compact {
+        v.col("tabs", ui.Box { w: .Fixed(200.0), h: .Fill, gap: 4.0, style: side }) { mut v =>
+            tab_items(mut v, e, tabs, active)
+        }
+        v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: line })
+    }
+    let c = v.open_col("content", ui.Box { h: .Fill })
+    body(mut v)
+    v.end(move c)
+    if compact {
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+        v.row("tabs", ui.Box { h: .Fixed(56.0) }) { mut v => tab_items(mut v, e, tabs, active) }
+    }
+}
+
+priv fn tab_items<Msg: std.Clone>(mut v: ui.View<Msg>, e: Env, tabs: [Tab<Msg>], active: u64) {
+    for i in 0..tabs.len() {
+        tab(mut v, e, tabs[i].label, i, i == active, tabs[i].msg.clone())
+    }
+}
+
+priv fn tab<Msg>(mut v: ui.View<Msg>, e: Env, label: str, i: u64, on: bool, move msg: Msg) {
+    let t = e.colors()
+    let compact = e.size is .Compact
+    let st = v.style(ui.Style {
+        radius: if compact { 0.0 } else { 8.0 }
+        pad: ui.Insets.xy(12.0, 0.0)
+        bg: .Some(if on && !compact { e.accent.with_alpha(0.14) } else { ui.Color.clear() })
+        hover_bg: .Some(e.accent.with_alpha(0.08))
+    })
+    let text = v.style(ui.Style {
+        color: .Some(if on { e.accent } else { t.muted })
+        font: ui.Font.aligned(14.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, if compact { .Center } else { .Left })
+    })
+    v.row_ix(i, ui.Box { h: if compact { .Fill } else { .Fixed(e.target()) }, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text_box("label", label, .Fill, .Hug, text)
+    }
+}
+
+/// A titled page that scrolls.
+pub fn page<Msg>(mut v: ui.View<Msg>, e: Env, title: str, body: |mut ui.View<Msg>| -> ()) {
+    v.scroll("page", ui.Box { h: .Fill }) { mut v => titled(mut v, e, title, .Hug) { mut v => body(mut v) } }
+}
+
+/// A titled page that fills the window and doesn't scroll, for `rows`, which scrolls itself.
+pub fn sheet<Msg>(mut v: ui.View<Msg>, e: Env, title: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col("page", ui.Box { h: .Fill }) { mut v => titled(mut v, e, title, .Fill) { mut v => body(mut v) } }
+}
+
+@inline
+priv fn titled<Msg>(mut v: ui.View<Msg>, e: Env, title: str, h: ui.Sizing, body: |mut ui.View<Msg>| -> ()) {
+    let t = e.colors()
+    let pad = v.style(ui.Style { pad: if e.size is .Compact { ui.Insets.all(16.0) } else { ui.Insets.all(28.0) } })
+    let head = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(28.0, ui.FACE_BOLD) })
+    v.col("body", ui.Box { h, gap: 20.0, style: pad }) { mut v =>
+        v.text_box("title", title, .Fill, .Hug, head)
+        v.describe_heading()
+        body(mut v)
+    }
+}
+
+/// Rows that belong together, with a small heading above.
+pub fn section<Msg>(mut v: ui.View<Msg>, e: Env, key: str, title: str, body: |mut ui.View<Msg>| -> ()) {
+    let t = e.colors()
+    let head = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+    let card = v.style(ui.Style {
+        bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(t.border), clip_children: true
+    })
+    v.col(key, ui.Box { gap: 8.0 }) { mut v =>
+        if !title.is_empty() { v.text_box("title", title, .Fill, .Hug, head) }
+        v.col("card", ui.Box { style: card }) { mut w => body(mut w) }
+    }
+}
+
+/// A line of text with a detail on the right.
+pub fn row<Msg>(mut v: ui.View<Msg>, e: Env, key: str, label: str, detail: str) {
+    let t = e.colors()
+    let st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 0.0) })
+    let main = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
+    let side = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Right) })
+    v.row(key, ui.Box { h: .Fixed(e.target()), align: .Center, gap: 12.0, style: st }) { mut v =>
+        v.text_box("label", label, .Fill, .Hug, main)
+        words(mut v, e, "detail", detail, 14.0, side)
+    }
+}
+
+/// A row that can be ticked. The whole row is the target.
+pub fn check<Msg>(mut v: ui.View<Msg>, e: Env, key: str, label: str, on: bool, move msg: Msg) {
+    let t = e.colors()
+    let st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 0.0), hover_bg: .Some(e.accent.with_alpha(0.06)) })
+    let box = v.style(ui.Style {
+        radius: 6.0, border_w: 1.5
+        bg: .Some(if on { e.accent } else { ui.Color.clear() })
+        border: .Some(if on { e.accent } else { t.muted })
+    })
+    let mark = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffff, 1.0)) })
+    let text = v.style(ui.Style {
+        color: .Some(if on { t.muted } else { t.text }), font: ui.Font.sized(15.0, ui.FACE_REGULAR)
+    })
+    v.row(key, ui.Box { h: .Fixed(e.target()), align: .Center, gap: 12.0, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(on)
+        v.stack("box", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: box }) { mut v =>
+            if on { v.icon_styled("mark", "checkmark", ui.Size { w: 20.0, h: 20.0 }, ui.IconSpec { pt_size: 13.0, weight: 2u8 }, mark) }
+        }
+        v.text_box("label", label, .Fill, .Hug, text)
+    }
+}
+
+/// A setting that is on or off.
+pub fn toggle<Msg>(mut v: ui.View<Msg>, e: Env, key: str, label: str, on: bool, move msg: Msg) {
+    let t = e.colors()
+    let st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 0.0), hover_bg: .Some(e.accent.with_alpha(0.06)) })
+    let text = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
+    let track = v.style(ui.Style {
+        corners: .Capsule, animate: true, bg: .Some(if on { e.accent } else { t.muted.with_alpha(0.45) })
+        pad: ui.Insets { left: if on { 20.0 } else { 2.0 }, top: 2.0, right: 0.0, bottom: 2.0 }
+    })
+    let knob = v.style(ui.Style { corners: .Capsule, animate: true, bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)) })
+    v.row(key, ui.Box { h: .Fixed(e.target()), align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(on)
+        v.text_box("label", label, .Fill, .Hug, text)
+        v.row("track", ui.Box { w: .Fixed(42.0), h: .Fixed(24.0), style: track }) { mut v =>
+            v.rect("knob", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: knob })
+        }
+    }
+}
+
+/// Text as wide as its words. In a browser Blood 0.0.26 counts every letter as 0.6 of the font size,
+/// which cuts Chinese off, so there this sets the width itself.
+pub fn words<Msg>(mut v: ui.View<Msg>, e: Env, key: str, text: str, size: f32, style: ui.StyleId) {
+    if e.platform is .Web { v.text_box(key, text, .Fixed(width(text, size)), .Hug, style) } else { v.text(key, text, style) }
+}
+
+/// A little more than the text needs. Letters of three or more UTF-8 bytes, such as Chinese, are square, and M and W nearly.
+pub fn width(text: str, size: f32) -> f32 {
+    let em: f32 = 0.0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 224 || b == 77 || b == 87 { em += 1.0 } else if b >= 65 && b <= 90 { em += 0.8 } else if b < 128 || b >= 192 { em += 0.62 }
+    }
+    em * size + 1.0
+}
+
+/// The main action. `on: false` shows it but takes no clicks.
+pub fn button<Msg>(mut v: ui.View<Msg>, e: Env, key: str, label: str, on: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        radius: 10.0, pad: ui.Insets.xy(18.0, 0.0), opacity: if on { 1.0 } else { 0.4 }
+        bg: .Some(e.accent), hover_bg: .Some(e.accent.with_alpha(0.9)), pressed_bg: .Some(e.accent.with_alpha(0.8))
+    })
+    let text = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(e.target()), align: .Center, style: st }) { mut v =>
+        if on { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+        words(mut v, e, "label", label, 15.0, text)
+    }
+}
+
+/// One line of typed text. The app keeps the text and gets the new one after each change.
+pub fn field<Msg>(mut v: ui.View<Msg>, e: Env, key: str, hint: str, value: str, send: |move str| -> Msg) {
+    let t = e.colors()
+    let st = v.style(ui.Style {
+        radius: 10.0, pad: ui.Insets.xy(12.0, 8.0), border_w: 1.0
+        bg: .Some(t.surface), border: .Some(t.border), caret_ink: .Some(e.accent)
+        color: .Some(if value.is_empty() { t.muted.with_alpha(0.7) } else { t.text })
+        font: ui.Font.sized(15.0, ui.FACE_REGULAR)
+    })
+    v.field(key, hint, value, ui.FieldSpec { h: .Fixed(e.target()), style: st }) { move x => send(move x) }
+}

@@ -1,0 +1,45 @@
+namespace fastblood.tests
+
+test "an ID needs two parts of letters and digits" {
+    assert fastblood.good_id("com.example.app1")
+    assert !fastblood.good_id("app") && !fastblood.good_id("com..app")
+    assert !fastblood.good_id("com.1app") && !fastblood.good_id("com.my-app")
+}
+
+test "a folder's name becomes a usable ID" {
+    assert fastblood.plain("My notes-app") == "mynotesapp"
+    assert fastblood.plain("2048") == "app"
+    assert fastblood.plain("笔记") == "app"
+    assert fastblood.good_id("com.example.${fastblood.plain("9 lives")}")
+}
+
+test "fastblood.json fills in what is left out and refuses what phones refuse" {
+    let c = fastblood.parse("{\"name\":\"笔记\",\"id\":\"com.example.notes\"}")?
+    assert c.window.width == 900 && c.version == "0.1.0" && c.language == "zh-CN"
+    assert (try fastblood.parse("{\"name\":\"a\",\"id\":\"notes\"}")).is_err()
+    assert (try fastblood.parse("{\"name\":\"a<b\",\"id\":\"a.b\"}")).is_err()
+    assert (try fastblood.parse("not json")).is_err()
+}
+
+test "a newer version has a higher Android version code" {
+    assert fastblood.version_code("0.1.0") == 1000
+    assert fastblood.version_code("1.0.0") > fastblood.version_code("0.99.99")
+    assert fastblood.version_code("0") == 1
+}
+
+test "new takes its options in any order" {
+    let n = fastblood.wanted(["--template", "list", "notes", "--id", "com.example.notes"])?
+    assert n.dir == "notes" && n.template == "list" && n.id == "com.example.notes"
+    assert fastblood.wanted(["notes"])?.template == "tasks"
+    let none: Vec<str> = []
+    assert (try fastblood.wanted(none.view_of())).is_err()
+    assert (try fastblood.wanted(["notes", "--id"])).is_err()
+    assert (try fastblood.wanted(["notes", "--ide", "x"])).is_err()
+    assert (try fastblood.wanted(["a", "b"])).is_err()
+}
+
+test "each app has a place of its own for what it keeps" {
+    let c = fastblood.parse("{\"name\":\"笔记\",\"id\":\"com.example.notes\"}")?
+    assert fastblood.desktop_config(c).contains("ID: str = \"com.example.notes\"")
+    assert fastblood.page(c).contains("data-app=\"com.example.notes\"")
+}

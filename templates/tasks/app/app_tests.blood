@@ -1,0 +1,53 @@
+/// Tests press buttons in the same `draw` and `on` that people use, without a window.
+namespace app.tests
+
+fn draw(s: app.State, mut v: ui.View<app.Msg>) { app.draw(s, fast.Env {}, mut v) }
+
+fn on(mut s: app.State, move m: app.Msg, move cmds: ui.Cmds<app.Msg>) -> ui.Cmds<app.Msg> {
+    let fx = fast.Fx<app.Msg> { ui: move cmds }
+    app.on(mut s, move m, mut fx)
+    fx.ui
+}
+
+fn press(mut s: app.State, id: ui.Id) {
+    let w = ui.Scene.open<app.Msg>(128, 900.0, 640.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Activate { id }, draw, on)
+}
+
+fn page() -> ui.Id { ui.key("nav").child("content").child("page").child("body") }
+
+test "添加任务会清空输入框" {
+    let s = app.State.new()
+    s.draft = "  买菜 "
+    press(mut s, page().child("new").child("add"))
+    assert s.tasks.len() == 3
+    assert s.tasks[2].title == "买菜"
+    assert s.draft == ""
+}
+
+test "空白内容不能添加" {
+    let s = app.State.new()
+    s.draft = "   "
+    press(mut s, page().child("new").child("add"))
+    assert s.tasks.len() == 2
+}
+
+test "清除已完成只留下没做完的" {
+    let s = app.State.new()
+    s.tasks[0].done = true
+    s.tab = 1
+    press(mut s, page().child("clear"))
+    assert s.tasks.len() == 1
+    assert !s.tasks[0].done
+}
+
+test "复制任务清单会把文字放到剪贴板" {
+    let s = app.State.new()
+    s.tasks[0].done = true
+    let fx = fast.Fx.new<app.Msg>()
+    app.on(mut s, app.Msg.CopyAll, mut fx)
+    assert fx.asks.len() == 1
+    assert fx.asks[0] is .Clip { text } && text == "[x] 用 Blood 写一个界面\n[ ] 在桌面和手机上运行\n"
+}
