@@ -49,6 +49,7 @@ fastblood build           # 或 build android、build ios、build web
 | `fx.clip(text)` | 复制文字 | 有 | 有 | 还没有，不起作用 |
 | `fx.paste()` | 读剪贴板，结果是 `Msg.Device(.Pasted { text })`。只在用户要求时用 | 有 | 回答 `Unsupported` | 回答 `Unsupported` |
 | `fx.http(fast.Call.get("words", url))` | 调用服务器，结果是 `Msg.Device(.Http { id, status, body })`，失败时是 `.No`，会说明是连不上、超时还是不安全 | Linux 有，Mac 没试过 | 回答 `Unsupported` | 回答 `Unsupported` |
+| `fx.keep`、`fx.recall`、`fx.forget` | 在系统的安全存储里存、取、删登录凭据 | Linux 有，Mac 还没做 | 回答 `Unsupported` | 回答 `Unsupported` |
 | `fx.asset("words.txt")` | 读 `assets/` 里的文件，结果作为 `Msg.Device` 回来 | 有 | 有 | 还没有，回答 `Unsupported` |
 | `fx.ui.focus(..)`、`fx.ui.after(..)` | Blood 自带的界面命令 | 有 | 有 | 有 |
 

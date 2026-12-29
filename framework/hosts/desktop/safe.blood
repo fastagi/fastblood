@@ -1,0 +1,51 @@
+/// Secrets in the system's own safe storage. `native/safe.c` talks to it on a thread of its own,
+/// because the system may first ask the person to unlock it.
+namespace desktop
+
+pub extern service SafeSys {
+    fn open(id: [u8], title: [u8]) -> i32 = "fast_safe_open"
+    fn start(kind: u32, name: [u8], secret: [u8]) -> bool = "fast_safe_start"
+    fn next(mut result: u32, mut name_len: u64, mut len: u64) -> bool = "fast_safe_next"
+    fn take(mut name: [u8], mut secret: [u8]) = "fast_safe_take"
+    fn close() = "fast_safe_close"
+}
+
+pub struct Safe {
+    /// What the window watches. `.None` until the first wish.
+    pub fd: Option<i32> = .None
+}
+
+pub fn Safe.start(mut s: Safe, a: fast.Ask) -> Option<fast.Answer> needs { SafeSys } {
+    let (kind, name, secret): (u32, str, str) = match a {
+        .Keep { name, secret } => (0, name.clone(), secret.clone())
+        .Recall { name } => (1, name.clone(), "")
+        .Forget { name } => (2, name.clone(), "")
+        _ => return .None
+    }
+    if s.fd is .None {
+        let fd = SafeSys.open(std.bytes.of_str(ID), std.bytes.of_str(TITLE))
+        if fd < 0 { return .Some(.No { name: move name, why: .Unsupported }) }
+        s.fd = .Some(fd)
+    }
+    if SafeSys.start(kind, std.bytes.of_str(name), std.bytes.of_str(secret)) { .None } else { .Some(.No { name: move name, why: .Failed }) }
+}
+
+pub fn Safe.answers(mut s: Safe) -> Vec<fast.Answer> needs { SafeSys } {
+    let out: Vec<fast.Answer> = []
+    if s.fd is .None { return out }
+    while true {
+        let result: u32 = 0
+        let name_len: u64 = 0
+        let len: u64 = 0
+        if !SafeSys.next(mut result, mut name_len, mut len) { break }
+        let name_bytes: Vec<u8> = std.Vec.filled<u8>(name_len, 0)
+        let bytes: Vec<u8> = std.Vec.filled<u8>(len, 0)
+        SafeSys.take(mut name_bytes, mut bytes)
+        let name: str = (std.text.from_utf8_slice(name_bytes.view_of()) catch { _ => continue }).clone()
+        if result == 1 {
+            let secret = std.text.from_utf8_slice(bytes.view_of()) catch { _ => { out.push(.No { name: move name, why: .Failed }); continue } }
+            out.push(.Recalled { name: move name, secret: secret.clone() })
+        } else if result == 2 { out.push(.No { name: move name, why: .Missing }) } else { out.push(.No { name: move name, why: .Failed }) }
+    }
+    out
+}

@@ -23,5 +23,5 @@ Written in Blood (https://github.com/anomalyco/blood) on FastBlood. One codebase
 - Every field of `State` has a default, so an older saved state still opens.
 - The app can't open files or the network itself. It asks with `fx` and the answer comes as `Msg.Device`.
 - Call a server with `fx.http(fast.Call.get(id, url))` or `.post`. Always handle `.No`: people are often offline.
-- `State` is saved as plain text. Passwords and tokens go in a `fast.Live` field, which is never saved.
+- `State` is saved as plain text. A password goes in a `fast.Secret` with the field `fast.secret`, a token in a `fast.Live`: neither is saved. To stay signed in, `fx.keep` the renewal token.
 - A new behavior starts with a test that fails.

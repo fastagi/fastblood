@@ -12,7 +12,7 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true },
     ]
     ffi: Ffi {
-        symbols: ["fast_net_*"]
-        common: Link { c_sources: ["native/net.c"], c_flags: ["-std=gnu23"], ld_flags: ["-pthread"] }
+        symbols: ["fast_net_*", "fast_safe_*"]
+        common: Link { c_sources: ["native/net.c", "native/safe.c"], c_flags: ["-std=gnu23"], ld_flags: ["-pthread"] }
     }
 }

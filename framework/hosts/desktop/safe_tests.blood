@@ -1,0 +1,18 @@
+namespace desktop
+
+/// Computers that run tests often have no safe storage, so this only checks that a wish always ends.
+test "a wish to the safe storage always gets an answer" {
+    provide { std.sys.Host, SafeSys } {
+        let s = Safe {}
+        defer SafeSys.close()
+        let now = s.start(.Recall { name: "nothing-has-this-name" })
+        let got = now is .Some(_)
+        for _ in 0..500 {
+            if got { break }
+            let a = s.answers()
+            if a.len() > 0 { got = true; assert a[0] is .No { name, why } && name == "nothing-has-this-name" && (why == .Missing || why == .Failed) }
+            std.time.sleep(std.time.millis(10))
+        }
+        assert got
+    }
+}

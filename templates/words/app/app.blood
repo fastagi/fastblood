@@ -1,4 +1,4 @@
-/// Words kept on the server. Sign in, add a word, and it is there again after the next sign-in.
+/// Words kept on the server. Sign in, add a word, and it is there again on the next start.
 ///
 /// Before the first run, add the feature to the server. In `server/`:
 ///   go run ./cmd/cli make:module Word
@@ -13,22 +13,35 @@ pub const SERVER: str = "http://127.0.0.1:8025"
 @derive(std.Json)
 pub struct State {
     pub user: str = ""
-    /// These are only in memory. The state is saved as plain text, so a password or token can't be in it.
-    pub password: fast.Live<str> = fast.Live.new()
+    /// The state is saved as plain text, so a password or token can't be in it. `Secret` and `Live` are
+    /// only in memory. The renewal token is also in the system's safe storage, under `SESSION`.
+    pub password: fast.Secret = fast.Secret {}
     pub token: fast.Live<str> = fast.Live.new()
+    /// Gets a new `token` when that one runs out, once: the server answers with the next one.
+    pub renewal: fast.Live<str> = fast.Live.new()
+    /// What to do once there is a new token.
+    pub then_add: fast.Live<bool> = fast.Live.new()
+    /// The token is new and has not worked yet. If it is refused too, asking for another won't help.
+    pub untried: fast.Live<bool> = fast.Live.new()
+    /// The system has no safe storage, or said no.
+    pub cannot_keep: fast.Live<bool> = fast.Live.new()
     pub words: fast.Live<Vec<Word>> = fast.Live.new()
     pub busy: fast.Live<bool> = fast.Live.new()
     pub note: fast.Live<str> = fast.Live.new()
     pub draft: str = ""
 }
 
-pub enum Msg { User(str), Password(str), SignIn, Draft(str), Add, Reload, Device(fast.Answer) }
+const SESSION: str = "session"
+
+pub enum Msg { User(str), Password(ui.FieldChange), SignIn, SignOut, Draft(str), Add, Reload, Device(fast.Answer) }
 
 // What travels. The shapes are in `api/openapi.yaml`.
 @derive(std.Json)
 struct Login { username: str, password: str }
 @derive(std.Json)
-struct Session { access_token: str }
+struct Session { access_token: str, refresh_token: str }
+@derive(std.Json)
+struct Renewal { refresh_token: str }
 @derive(std.Json)
 struct NewWord { name: str }
 @derive(std.Json)
@@ -38,16 +51,26 @@ struct Reply<T> { data: T }
 
 pub fn State.new() -> State { State {} }
 
-pub fn begin(mut _s: State, _start: fast.Start, mut _fx: fast.Fx<Msg>) {}
+pub fn begin(mut s: State, _start: fast.Start, mut fx: fast.Fx<Msg>) {
+    s.busy.it = true
+    fx.recall(SESSION)
+}
+
+/// The line under everything: what just went wrong, or else what to know.
+pub fn State.hint(s: State) -> str {
+    if s.note.it.is_empty() && s.cannot_keep.it && s.signed_in() { "这台电脑不能记住登录，下次打开要重新登录" } else { s.note.it.clone() }
+}
+
+pub fn State.signed_in(s: State) -> bool { !s.renewal.it.is_empty() }
 
 pub fn look(_s: State, e: fast.Env) -> fast.Env { fast.Env { ..e } }
 
 pub fn draw(s: State, e: fast.Env, mut v: ui.View<Msg>) {
     fast.page(mut v, e, "单词") { mut v =>
-        if s.token.it.is_empty() {
+        if !s.signed_in() {
             fast.field(mut v, e, "user", "用户名", s.user) { move t => Msg.User(move t) }
-            fast.field(mut v, e, "password", "密码", s.password.it) { move t => Msg.Password(move t) }
-            fast.button(mut v, e, "in", "登录", !s.busy.it && !s.user.is_empty() && !s.password.it.is_empty(), Msg.SignIn)
+            fast.secret(mut v, e, "password", "密码", s.password) { move c => Msg.Password(move c) }
+            fast.button(mut v, e, "in", "登录", !s.busy.it && !s.user.is_empty() && !s.password.is_empty(), Msg.SignIn)
         } else {
             v.row("new", ui.Box { gap: 10.0 }) { mut v =>
                 fast.field(mut v, e, "draft", "新单词", s.draft) { move t => Msg.Draft(move t) }
@@ -56,10 +79,13 @@ pub fn draw(s: State, e: fast.Env, mut v: ui.View<Msg>) {
             fast.section(mut v, e, "list", "${s.words.it.len()} 个单词") { mut v =>
                 for i in 0..s.words.it.len() { v.col_ix(i, ui.Box {}) { mut v => fast.row(mut v, e, "word", s.words.it[i].name, "") } }
             }
-            fast.button(mut v, e, "again", "刷新", !s.busy.it, Msg.Reload)
+            v.row("more", ui.Box { gap: 10.0 }) { mut v =>
+                fast.button(mut v, e, "again", "刷新", !s.busy.it, Msg.Reload)
+                fast.button(mut v, e, "out", "退出登录", !s.busy.it, Msg.SignOut)
+            }
         }
         let small = v.style(ui.Style { color: .Some(e.colors().muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-        v.text_box("note", s.note.it, .Fill, .Hug, small)
+        v.text_box("note", s.hint(), .Fill, .Hug, small)
     }
 }
 
@@ -67,6 +93,26 @@ fn ask(mut s: State, mut fx: fast.Fx<Msg>, move c: fast.Call) {
     s.busy.it = true
     s.note.it = "请稍候…"
     fx.http(move c)
+}
+
+/// A token lasts minutes. The renewal token gets the next one, so people stay signed in.
+fn renew(mut s: State, mut fx: fast.Fx<Msg>) {
+    let body = std.json.encode<Renewal>(Renewal { refresh_token: s.renewal.it.clone() })
+    ask(mut s, mut fx, fast.Call.post("renew", "$SERVER/v1/auth/native/refresh", body))
+}
+
+fn forget(mut s: State, mut fx: fast.Fx<Msg>) {
+    s.token.it = ""
+    s.renewal.it = ""
+    s.words.it.clear()
+    s.then_add.it = false
+    fx.forget(SESSION)
+}
+
+fn add(mut s: State, mut fx: fast.Fx<Msg>) {
+    let body = std.json.encode<NewWord>(NewWord { name: s.draft.trim().clone() })
+    let c = fast.Call.post("add", "$SERVER/v1/words", body).bearer(s.token.it)
+    ask(mut s, mut fx, move c)
 }
 
 fn load(mut s: State, mut fx: fast.Fx<Msg>) {
@@ -77,18 +123,27 @@ fn load(mut s: State, mut fx: fast.Fx<Msg>) {
 pub fn on(mut s: State, move msg: Msg, mut fx: fast.Fx<Msg>) {
     match move msg {
         .User(t) => s.user = move t
-        .Password(t) => s.password.it = move t
+        .Password(c) => s.password.change(c)
         .Draft(t) => s.draft = move t
         .SignIn => {
-            let body = std.json.encode<Login>(Login { username: s.user.clone(), password: s.password.it.clone() })
+            let body = std.json.encode<Login>(Login { username: s.user.clone(), password: s.password.text() })
             ask(mut s, mut fx, fast.Call.post("login", "$SERVER/v1/auth/native/login", body))
         }
-        .Add => {
-            let body = std.json.encode<NewWord>(NewWord { name: s.draft.trim().clone() })
-            let c = fast.Call.post("add", "$SERVER/v1/words", body).bearer(s.token.it)
-            ask(mut s, mut fx, move c)
+        .SignOut => {
+            // People are signed out here at once. The server is told so that the token is worth nothing.
+            let body = std.json.encode<Renewal>(Renewal { refresh_token: s.renewal.it.clone() })
+            fx.http(fast.Call.post("out", "$SERVER/v1/auth/native/logout", body))
+            forget(mut s, mut fx)
+            s.note.it = ""
         }
-        .Reload => load(mut s, mut fx)
+        .Add => if s.token.it.is_empty() { s.then_add.it = true; renew(mut s, mut fx) } else { add(mut s, mut fx) }
+        .Reload => if s.token.it.is_empty() { renew(mut s, mut fx) } else { load(mut s, mut fx) }
+        .Device(.Recalled { secret, .. }) => { s.renewal.it = move secret; renew(mut s, mut fx) }
+        .Device(.No { name, .. }) if name == SESSION => {
+            // Nothing was kept, or this computer can't keep it. In the second case people sign in each time.
+            if s.signed_in() { s.cannot_keep.it = true } else { s.busy.it = false }
+        }
+        .Device(.Http { id, .. }) | .Device(.No { name: id, .. }) if id == "out" => {}
         .Device(.Http { id, status, body }) => { s.busy.it = false; heard(mut s, mut fx, id, status, body.view_of()) }
         // What people typed stays, so they can try again.
         .Device(.No { why, .. }) => {
@@ -106,20 +161,33 @@ pub fn on(mut s: State, move msg: Msg, mut fx: fast.Fx<Msg>) {
 }
 
 fn heard(mut s: State, mut fx: fast.Fx<Msg>, id: str, status: u16, body: [u8]) {
-    if status == 401 {
-        s.note.it = if id == "login" { "用户名或密码不对" } else { "登录已过期，请重新登录" }
+    if status == 401 && id != "login" && id != "renew" {
+        if s.untried.it { forget(mut s, mut fx); s.note.it = "登录已过期，请重新登录"; return }
+        // The token ran out. The call is made again with a new one.
         s.token.it = ""
+        s.then_add.it = id == "add"
+        renew(mut s, mut fx)
+        return
+    }
+    if status == 401 || (status == 403 && id == "renew") {
+        s.note.it = if id == "login" { "用户名或密码不对" } else { "登录已过期，请重新登录" }
+        if id == "renew" { forget(mut s, mut fx) }
         return
     }
     if status < 200 || status > 299 { s.note.it = "服务器出错了（$status）"; return }
     s.note.it = ""
+    s.untried.it = false
     let text = std.text.from_utf8_slice(body) catch { _ => { s.note.it = "看不懂服务器的回答"; return } }
     match id {
-        "login" => {
+        "login" | "renew" => {
             let r = std.json.decode<Reply<Session>>(text) catch { _ => { s.note.it = "看不懂服务器的回答"; return } }
             s.token.it = r.data.access_token.clone()
-            s.password.it = ""
-            load(mut s, mut fx)
+            s.untried.it = true
+            s.renewal.it = r.data.refresh_token.clone()
+            // First of all: the old one doesn't work any more.
+            fx.keep(SESSION, s.renewal.it)
+            s.password.clear()
+            if s.then_add.it { s.then_add.it = false; add(mut s, mut fx) } else { load(mut s, mut fx) }
         }
         "add" => { s.draft = ""; load(mut s, mut fx) }
         _ => {

@@ -33,6 +33,12 @@ pub enum Ask {
     Paste
     /// Asks a server.
     Http { call: Call }
+    /// Puts a secret in the system's safe storage. No answer, unless it fails.
+    Keep { name: str, secret: str }
+    /// Reads it back.
+    Recall { name: str }
+    /// Removes it. No answer, unless it fails.
+    Forget { name: str }
 }
 
 /// What the device tells the app. It comes to `on` as `Msg.Device(answer)`.
@@ -45,6 +51,8 @@ pub enum Answer {
     /// What a server answered to the call `id`, also when `status` is 404 or 500. A redirect is not
     /// followed: its `status` is 301 to 308.
     Http { id: str, status: u16, body: Vec<u8> }
+    /// The secret `name`. If there is none, the answer is `No` with `Missing`.
+    Recalled { name: str, secret: str }
     /// The wish `name` could not be answered. For a call to a server that is its `id`.
     No { name: str, why: Trouble }
 }
@@ -129,6 +137,16 @@ pub fn Fx.asset<Msg>(mut fx: Fx<Msg>, name: str) { fx.asks.push(.Asset { name: n
 
 /// Asks a server. The answer is `Http` or `No`, both with the call's `id`.
 pub fn Fx.http<Msg>(mut fx: Fx<Msg>, move call: Call) { fx.asks.push(.Http { call: move call }) }
+
+/// Keeps a login token where the system keeps passwords, for the next start. `State` is a plain file, so
+/// it doesn't belong there. Some computers have no such storage: then the answer is `No`, and people
+/// sign in again next time.
+pub fn Fx.keep<Msg>(mut fx: Fx<Msg>, name: str, secret: str) { fx.asks.push(.Keep { name: name.clone(), secret: secret.clone() }) }
+
+/// The answer is `Recalled` or `No`, both with this `name`. The system may ask the person first.
+pub fn Fx.recall<Msg>(mut fx: Fx<Msg>, name: str) { fx.asks.push(.Recall { name: name.clone() }) }
+
+pub fn Fx.forget<Msg>(mut fx: Fx<Msg>, name: str) { fx.asks.push(.Forget { name: name.clone() }) }
 
 /// Whether `name` stays inside `assets/`. Every host checks this before it looks for the file.
 pub fn good_asset(name: str) -> bool {

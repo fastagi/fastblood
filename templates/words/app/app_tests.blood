@@ -11,35 +11,97 @@ fn answer(mut s: app.State, id: str, status: u16, body: str) -> Vec<fast.Ask> {
     send(mut s, app.Msg.Device(.Http { id: id.clone(), status, body: std.slice.to_vec(std.bytes.of_str(body)) }))
 }
 
-fn signed_in() -> app.State {
+const TOKENS: str = "{\"code\":0,\"message\":\"ok\",\"data\":{\"access_token\":\"t0\",\"expires_in\":900,\"refresh_token\":\"r0\"}}"
+const NEW_TOKENS: str = "{\"data\":{\"access_token\":\"t1\",\"refresh_token\":\"r1\"}}"
+
+fn typed() -> app.State {
     let s = app.State.new()
     s.user = "carol"
-    s.password.it = "secret-1"
-    let _ = send(mut s, app.Msg.SignIn)
-    let _ = answer(mut s, "login", 200, "{\"code\":0,\"message\":\"ok\",\"data\":{\"access_token\":\"t0\",\"expires_in\":900}}")
+    s.password.put("secret-1")
     s
 }
 
-test "登录后读取单词，请求带上凭据" {
-    let s = app.State.new()
-    s.user = "carol"
-    s.password.it = "secret-1"
-    let asks = send(mut s, app.Msg.SignIn)
-    assert asks[0] is .Http { call } && call.method == "POST" && call.url.ends_with("/v1/auth/native/login")
-    assert s.busy.it
-    let next = answer(mut s, "login", 200, "{\"data\":{\"access_token\":\"t0\"}}")
-    assert next[0] is .Http { call } && call.id == "words" && call.headers[0] == "Authorization: Bearer t0"
+fn signed_in() -> app.State {
+    let s = typed()
+    let _ = send(mut s, app.Msg.SignIn)
+    let _ = answer(mut s, "login", 200, TOKENS)
     let _ = answer(mut s, "words", 200, "{\"data\":[{\"id\":1,\"name\":\"苹果\",\"created_at\":\"2026-12-29T00:00:00Z\"}]}")
-    assert s.words.it.len() == 1 && s.words.it[0].name == "苹果"
-    assert !s.busy.it
+    s
+}
+
+test "登录后记住凭据，再读取单词" {
+    let s = typed()
+    let asks = send(mut s, app.Msg.SignIn)
+    assert asks[0] is .Http { call } && call.method == "POST" && call.url.ends_with("/v1/auth/native/login") && call.body.contains("secret-1")
+    assert s.busy.it
+    let next = answer(mut s, "login", 200, TOKENS)
+    assert next[0] == fast.Ask.Keep { name: "session", secret: "r0" }
+    assert next[1] is .Http { call } && call.id == "words" && call.headers[0] == "Authorization: Bearer t0"
+    assert s.password.is_empty()
+    assert signed_in().words.it[0].name == "苹果"
 }
 
 test "密码和凭据不会写进保存的数据" {
     let s = signed_in()
-    assert s.password.it == "" && s.token.it == "t0"
-    s.password.it = "secret-1"
+    s.password.put("secret-1")
     let kept = std.json.encode<app.State>(s)
-    assert !kept.contains("secret-1") && !kept.contains("t0")
+    assert !kept.contains("secret-1") && !kept.contains("t0") && !kept.contains("r0")
+}
+
+test "再次打开时不用登录" {
+    let s = app.State.new()
+    let fx = fast.Fx.new<app.Msg>()
+    app.begin(mut s, fast.Start {}, mut fx)
+    assert fx.asks == [fast.Ask.Recall { name: "session" }]
+    let asks = send(mut s, app.Msg.Device(.Recalled { name: "session", secret: "r0" }))
+    assert s.signed_in()
+    assert asks[0] is .Http { call } && call.url.ends_with("/refresh") && call.body.contains("r0")
+    // Without a network people stay signed in and can try again.
+    let _ = send(mut s, app.Msg.Device(.No { name: "renew", why: .Offline }))
+    assert s.signed_in() && s.note.it.contains("连不上")
+    let _ = send(mut s, app.Msg.Reload)
+    let next = answer(mut s, "renew", 200, NEW_TOKENS)
+    assert next[0] == fast.Ask.Keep { name: "session", secret: "r1" }
+}
+
+test "没有记住过登录时，显示登录" {
+    let s = app.State.new()
+    let fx = fast.Fx.new<app.Msg>()
+    app.begin(mut s, fast.Start {}, mut fx)
+    let _ = send(mut s, app.Msg.Device(.No { name: "session", why: .Missing }))
+    assert !s.signed_in() && !s.busy.it && s.note.it == ""
+}
+
+test "凭据到期时自动换新，再做一次刚才的事" {
+    let s = signed_in()
+    s.draft = "香蕉"
+    let _ = send(mut s, app.Msg.Add)
+    let renew = answer(mut s, "add", 401, "{}")
+    assert renew[0] is .Http { call } && call.id == "renew"
+    let again = answer(mut s, "renew", 200, NEW_TOKENS)
+    assert again[1] is .Http { call } && call.id == "add" && call.body.contains("香蕉") && call.headers[1] == "Authorization: Bearer t1"
+    // Refused again: ask the person, not the server.
+    let asks = answer(mut s, "add", 401, "{}")
+    assert asks == [fast.Ask.Forget { name: "session" }]
+    assert !s.signed_in() && s.draft == "香蕉" && s.note.it.contains("重新登录")
+}
+
+test "登录彻底过期时忘掉凭据" {
+    let s = signed_in()
+    let _ = answer(mut s, "words", 401, "{}")
+    let asks = answer(mut s, "renew", 401, "{}")
+    assert asks == [fast.Ask.Forget { name: "session" }]
+    assert !s.signed_in() && s.note.it.contains("重新登录")
+}
+
+test "退出登录会告诉服务器，并删掉本机的凭据" {
+    let s = signed_in()
+    let asks = send(mut s, app.Msg.SignOut)
+    assert asks[0] is .Http { call } && call.url.ends_with("/logout") && call.body.contains("r0")
+    assert asks[1] == fast.Ask.Forget { name: "session" }
+    assert !s.signed_in() && s.words.it.is_empty()
+    let _ = send(mut s, app.Msg.Device(.No { name: "out", why: .Offline }))
+    assert s.note.it == ""
 }
 
 test "断网时留住已输入的内容，可以重试" {
@@ -51,10 +113,20 @@ test "断网时留住已输入的内容，可以重试" {
     assert s.note.it.contains("连不上")
 }
 
-test "密码不对或登录过期时回到登录" {
-    let s = signed_in()
-    let _ = answer(mut s, "words", 401, "{}")
-    assert s.token.it == "" && s.note.it.contains("重新登录")
+test "密码不对时说明原因" {
+    let s = typed()
+    let _ = send(mut s, app.Msg.SignIn)
     let _ = answer(mut s, "login", 401, "{}")
-    assert s.note.it.contains("密码不对")
+    assert s.note.it.contains("密码不对") && s.password.text() == "secret-1"
+}
+
+test "电脑不能记住登录时，会一直说明" {
+    let s = typed()
+    let _ = send(mut s, app.Msg.SignIn)
+    let _ = answer(mut s, "login", 200, TOKENS)
+    let _ = send(mut s, app.Msg.Device(.No { name: "session", why: .Failed }))
+    let _ = answer(mut s, "words", 200, "{\"data\":[]}")
+    assert s.hint().contains("不能记住登录")
+    let _ = send(mut s, app.Msg.Device(.No { name: "words", why: .Offline }))
+    assert s.hint().contains("连不上")
 }

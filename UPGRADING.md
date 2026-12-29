@@ -2,7 +2,7 @@
 
 ## 0.2.0 之后
 
-`fast.Answer` 多了 `Pasted`、`Front` 和 `Http`，`fast.Trouble` 多了 `Offline`、`TimedOut` 和 `Untrusted`。如果你的 `on` 逐个列出了 `Msg.Device` 的情况，编译器会提示漏了，加一行 `.Device(_) => {}` 就行。
+`fast.Answer` 多了 `Pasted`、`Front`、`Http` 和 `Recalled`，`fast.Trouble` 多了 `Offline`、`TimedOut` 和 `Untrusted`。如果你的 `on` 逐个列出了 `Msg.Device` 的情况，编译器会提示漏了，加一行 `.Device(_) => {}` 就行。
 
 ## 0.1 到 0.2
 
