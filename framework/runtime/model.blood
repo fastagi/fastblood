@@ -64,6 +64,9 @@ pub fn deliver(mut w: ui.Scene<app.Msg>, mut m: Model, move msg: app.Msg) {
 /// The answer of a host that can't read the clipboard.
 pub fn no_paste() -> app.Msg { app.Msg.Device(.No { name: "clipboard", why: .Unsupported }) }
 
+/// The answer of a host that can't call servers yet.
+pub fn no_http(c: fast.Call) -> app.Msg { app.Msg.Device(.No { name: c.id.clone(), why: .Unsupported }) }
+
 /// Answers every wish with "not on this platform", for a host that can't do any of them yet.
 pub fn refuse(mut w: ui.Scene<app.Msg>, mut m: Model) {
     // An app that asks again each time it is refused must not hang the phone.
@@ -75,6 +78,7 @@ pub fn refuse(mut w: ui.Scene<app.Msg>, mut m: Model) {
                 .Clip { .. } => {}
                 .Asset { name } => deliver(mut w, mut m, app.Msg.Device(.No { name: move name, why: .Unsupported }))
                 .Paste => deliver(mut w, mut m, no_paste())
+                .Http { call } => deliver(mut w, mut m, no_http(call))
             }
         }
     }

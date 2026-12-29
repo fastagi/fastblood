@@ -1,0 +1,51 @@
+namespace desktop
+
+/// Waits for the next answer, at most three seconds.
+fn wait(mut n: Net) -> Vec<fast.Answer> needs { NetSys, std.sys.Clock } {
+    for _ in 0..300 {
+        let a = n.answers()
+        if !a.is_empty() { return a }
+        std.time.sleep(std.time.millis(10))
+    }
+    []
+}
+
+/// Plays the server for one call and answers what it was sent.
+fn serve(l: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    let s = std.sys.Net.accept(l)?
+    defer { std.sys.Net.close(move s) ?? () }
+    let got = std.bytes.Bytes.with_capacity(4096)
+    while std.sys.Net.recv(s, mut got)? > 0 { if got.to_str()?.contains("苹果") { break } }
+    std.sys.Net.send(s, "HTTP/1.1 201 Created\r\nContent-Length: 6\r\nConnection: close\r\n\r\n收到")?
+    got.to_str()?.clone()
+}
+
+/// Everything about the network is in one test, because the program has one network thread.
+test "calls are answered, and the ones that fail say why" {
+    provide { std.sys.Host, NetSys } {
+        let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close(move l) ?? () }
+        let port = std.sys.Net.local_port(l)?
+        let n = Net {}
+        defer NetSys.close()
+
+        assert n.start(fast.Call.post("add", "http://127.0.0.1:$port/v1/words", "{\"text\":\"苹果\"}").bearer("t0")) is .None
+        let sent = serve(l)?
+        assert sent.starts_with("POST /v1/words HTTP/1.1\r\n")
+        assert sent.contains("Authorization: Bearer t0\r\n") && sent.contains("Content-Type: application/json\r\n")
+        let a = wait(mut n)
+        assert a.len() == 1
+        assert a[0] is .Http { id, status, body } && id == "add" && status == 201 && std.text.from_utf8_slice(body.view_of())? == "收到"
+
+        // This one is accepted and then never answered.
+        assert n.start(fast.Call { id: "slow", url: "http://127.0.0.1:$port/", timeout_ms: 200 }) is .None
+        let b = wait(mut n)
+        assert b.len() == 1 && b[0] is .No { name, why } && name == "slow" && why == .TimedOut
+
+        assert n.start(fast.Call.get("gone", "http://127.0.0.1:1/")) is .None
+        let c = wait(mut n)
+        assert c.len() == 1 && c[0] is .No { name, why } && name == "gone" && why == .Offline
+
+        assert n.start(fast.Call.get("plain", "http://example.com/")) is .Some(.No { why, .. }) && why == .Untrusted
+    }
+}

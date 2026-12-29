@@ -119,7 +119,7 @@ pub fn templates() -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env 
     out
 }
 
-pub struct New { pub dir: str = "", pub id: str = "", pub template: str = "tasks" }
+pub struct New { pub dir: str = "", pub id: str = "", pub template: str = "tasks", pub local: bool = false }
 
 /// What comes after `new`.
 pub fn wanted(args: [str]) -> New fails { Stop } {
@@ -133,6 +133,7 @@ pub fn wanted(args: [str]) -> New fails { Stop } {
             i += 2
             continue
         }
+        if a == "--local" { n.local = true; i += 1; continue }
         if a.starts_with("-") { fail Stop { why: "new doesn't know $a" } }
         if !n.dir.is_empty() { fail Stop { why: "new makes one app at a time" } }
         n.dir = a.clone()
@@ -153,11 +154,19 @@ pub fn create(n: New) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sy
     let c = Config { name: name.clone(), id: if id.is_empty() { "com.example.${plain(name)}" } else { id.clone() } }
     let text = std.json.format_pretty(std.json.encode<Config>(c)) catch { e => fail Stop { why: "$e" } }
     let _ = parse(text)?
-    copy_tree("${home()?}/templates/${n.template}", dir)?
+    let from = home()?
+    copy_tree("$from/templates/${n.template}", dir)?
+    let rules = text_of("$from/templates/AGENTS.md")?
+    if !n.local {
+        copy_tree("$from/backend", dir)?
+        rules = "$rules${text_of("$from/backend/AGENTS.md")?}"
+        std.sys.write_text("$dir/server/.env", "APP_NAME=\"${c.name}\"\nOPTIONAL_STARTERS=\n")?
+    }
+    std.sys.write_text("$dir/AGENTS.md", rules)?
     std.sys.write_text("$dir/fastblood.json", "$text\n")?
     std.sys.write_text("$dir/.gitignore", ".fastblood/\n.blood/\nbuild/\n")?
     install(dir)?
-    say("Made $dir. Next:\n  cd $dir\n  fastblood dev")
+    say("Made $dir. Next:\n  cd $dir\n  fastblood dev${if n.local { "" } else { "\n  fastblood dev server" }}")
 }
 
 fn lock(dir: str) needs { std.sys.Process } fails { Stop, std.sys.IoError } {

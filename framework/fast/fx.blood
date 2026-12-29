@@ -12,6 +12,12 @@ pub enum Trouble {
     Missing
     /// The device tried and failed.
     Failed
+    /// The server can't be reached: no network, a wrong address, or it is not running.
+    Offline
+    /// The server took longer than the call allows.
+    TimedOut
+    /// The server's certificate is not valid, or the address is plain `http://` to another computer.
+    Untrusted
 }
 
 /// One wish, as plain data: it can be compared in a test, kept, and sent to a page's JavaScript.
@@ -25,6 +31,8 @@ pub enum Ask {
     Asset { name: str }
     /// Reads the text on the clipboard.
     Paste
+    /// Asks a server.
+    Http { call: Call }
 }
 
 /// What the device tells the app. It comes to `on` as `Msg.Device(answer)`.
@@ -34,8 +42,72 @@ pub enum Answer {
     Pasted { text: str }
     /// Nobody asked for this one: the person has just come to the app's window. Only on computers.
     Front
-    /// The wish `name` could not be answered.
+    /// What a server answered to the call `id`, also when `status` is 404 or 500. A redirect is not
+    /// followed: its `status` is 301 to 308.
+    Http { id: str, status: u16, body: Vec<u8> }
+    /// The wish `name` could not be answered. For a call to a server that is its `id`.
     No { name: str, why: Trouble }
+}
+
+/// One call to a server. The window goes on while it runs.
+@derive(Eq, Show)
+pub struct Call {
+    /// Your name for it. It comes back with the answer.
+    pub id: str
+    pub method: str = "GET"
+    /// `https://…`. Plain `http://` works only for a server on this computer, because anyone on the way
+    /// could read a password sent that way.
+    pub url: str
+    /// Each one as `Name: value`.
+    pub headers: Vec<str> = []
+    pub body: str = ""
+    /// For the whole call. After that the answer is `No` with `TimedOut`.
+    pub timeout_ms: u32 = 15_000
+}
+
+pub fn Call.get(id: str, url: str) -> Call { Call { id: id.clone(), url: url.clone() } }
+
+/// Sends `body`, which is JSON already: `std.json.encode<Login>(login)`.
+pub fn Call.post(id: str, url: str, body: str) -> Call {
+    Call { id: id.clone(), method: "POST", url: url.clone(), headers: ["Content-Type: application/json"], body: body.clone() }
+}
+
+/// Adds the token a server gave at login.
+pub fn Call.bearer(move c: Call, token: str) -> Call { c.headers.push("Authorization: Bearer $token"); c }
+
+/// Whether the call may leave this computer the way it is written. Every host checks this first.
+pub fn Call.is_safe(c: Call) -> bool {
+    for h in c.headers { if has_control(h) { return false } }
+    if has_control(c.url) || has_control(c.method) { return false }
+    if c.url.starts_with("https://") { return true }
+    c.is_local()
+}
+
+/// Whether the server is on this computer.
+pub fn Call.is_local(c: Call) -> bool {
+    for p in ["http://", "https://"] {
+        if !c.url.starts_with(p) { continue }
+        for h in ["localhost", "127.0.0.1", "[::1]"] {
+            let start = "$p$h"
+            if !c.url.starts_with(start) { continue }
+            if c.url.len() == start.len() { return true }
+            let next = c.url.byte(start.len())
+            if next == '/' || next == '?' { return true }
+            // After the port nothing but a path may come: `http://localhost:1@evil.example` is another server.
+            if next == ':' {
+                let i = start.len() + 1
+                while i < c.url.len() && c.url.byte(i) >= '0' && c.url.byte(i) <= '9' { i += 1 }
+                if i == c.url.len() || c.url.byte(i) == '/' || c.url.byte(i) == '?' { return true }
+            }
+        }
+    }
+    false
+}
+
+/// A line break inside a header would start another header.
+fn has_control(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < 32 || s.byte(i) == 127 { return true } }
+    false
 }
 
 pub struct Fx<Msg> {
@@ -54,6 +126,9 @@ pub fn Fx.paste<Msg>(mut fx: Fx<Msg>) { fx.asks.push(.Paste) }
 
 /// `name` is a path inside `assets/`, such as `words.txt` or `en/words.txt`.
 pub fn Fx.asset<Msg>(mut fx: Fx<Msg>, name: str) { fx.asks.push(.Asset { name: name.clone() }) }
+
+/// Asks a server. The answer is `Http` or `No`, both with the call's `id`.
+pub fn Fx.http<Msg>(mut fx: Fx<Msg>, move call: Call) { fx.asks.push(.Http { call: move call }) }
 
 /// Whether `name` stays inside `assets/`. Every host checks this before it looks for the file.
 pub fn good_asset(name: str) -> bool {

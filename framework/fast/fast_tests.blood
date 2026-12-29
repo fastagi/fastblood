@@ -17,3 +17,17 @@ test "an app reads the clipboard only when it asks to" {
     fx.paste()
     assert fx.asks == [fast.Ask.Paste]
 }
+
+test "a call goes to another computer only encrypted" {
+    assert Call.get("a", "https://example.com/v1/words").is_safe()
+    assert Call.get("a", "http://127.0.0.1:8080/v1/words").is_safe()
+    assert Call.get("a", "http://localhost").is_safe()
+    for url in ["http://example.com", "http://localhost.example.com", "http://localhost:1@example.com/", "http://127.0.0.1@example.com", "ftp://localhost", "file:///etc/passwd", ""] {
+        assert !Call.get("a", url).is_safe()
+    }
+}
+
+test "a call can't smuggle in a header" {
+    assert !Call.get("a", "https://example.com").bearer("x\r\nHost: evil").is_safe()
+    assert Call.post("a", "https://example.com", "{}").bearer("x").headers == ["Content-Type: application/json", "Authorization: Bearer x"]
+}

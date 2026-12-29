@@ -1,0 +1,59 @@
+/// The app's calls to servers. `native/net.c` makes them on a thread of its own.
+namespace desktop
+
+pub extern service NetSys {
+    fn open() -> i32 = "fast_net_open"
+    fn start(method: [u8], url: [u8], headers: [u8], body: [u8], timeout_ms: u32, local: bool) -> u64 = "fast_net_start"
+    fn next(mut status: u32, mut error: u32, mut len: u64) -> u64 = "fast_net_next"
+    fn take(mut out: [u8]) = "fast_net_take"
+    fn close() = "fast_net_close"
+}
+
+struct Under { ticket: u64, id: str }
+
+pub struct Net {
+    /// What the window watches. `.None` until the first call.
+    pub fd: Option<i32> = .None
+    under: Vec<Under> = []
+}
+
+/// Starts the call. Answers the refusal if it can't even begin.
+pub fn Net.start(mut n: Net, c: fast.Call) -> Option<fast.Answer> needs { NetSys } {
+    if !c.is_safe() { return .Some(.No { name: c.id.clone(), why: .Untrusted }) }
+    if n.fd is .None {
+        let fd = NetSys.open()
+        if fd < 0 { return .Some(.No { name: c.id.clone(), why: .Unsupported }) }
+        n.fd = .Some(fd)
+    }
+    let lines = ""
+    for h in c.headers { lines = "$lines$h\n" }
+    let ticket = NetSys.start(std.bytes.of_str(c.method), std.bytes.of_str(c.url), std.bytes.of_str(lines), std.bytes.of_str(c.body), c.timeout_ms, c.is_local())
+    if ticket == 0 { return .Some(.No { name: c.id.clone(), why: .Failed }) }
+    n.under.push(Under { ticket, id: c.id.clone() })
+    .None
+}
+
+/// The calls that have ended since the last time.
+pub fn Net.answers(mut n: Net) -> Vec<fast.Answer> needs { NetSys } {
+    let out: Vec<fast.Answer> = []
+    if n.fd is .None { return out }
+    while true {
+        let status: u32 = 0
+        let error: u32 = 0
+        let len: u64 = 0
+        let ticket = NetSys.next(mut status, mut error, mut len)
+        if ticket == 0 { break }
+        let body: Vec<u8> = std.Vec.filled<u8>(len, 0)
+        NetSys.take(mut body)
+        let id = ""
+        for i in 0..n.under.len() { if n.under[i].ticket == ticket { id = n.under[i].id.clone(); let _ = n.under.swap_remove(i) catch { _ => break }; break } }
+        out.push(match error {
+            0 => .Http { id: move id, status: status.to_u16(), body: move body }
+            1 => .No { name: move id, why: .Offline }
+            2 => .No { name: move id, why: .TimedOut }
+            3 => .No { name: move id, why: .Untrusted }
+            _ => .No { name: move id, why: .Failed }
+        })
+    }
+    out
+}

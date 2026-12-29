@@ -1,0 +1,60 @@
+/// Tests play the server: they answer the app's calls themselves.
+namespace app.tests
+
+fn send(mut s: app.State, move m: app.Msg) -> Vec<fast.Ask> {
+    let fx = fast.Fx.new<app.Msg>()
+    app.on(mut s, move m, mut fx)
+    fx.asks.clone()
+}
+
+fn answer(mut s: app.State, id: str, status: u16, body: str) -> Vec<fast.Ask> {
+    send(mut s, app.Msg.Device(.Http { id: id.clone(), status, body: std.slice.to_vec(std.bytes.of_str(body)) }))
+}
+
+fn signed_in() -> app.State {
+    let s = app.State.new()
+    s.user = "carol"
+    s.password.it = "secret-1"
+    let _ = send(mut s, app.Msg.SignIn)
+    let _ = answer(mut s, "login", 200, "{\"code\":0,\"message\":\"ok\",\"data\":{\"access_token\":\"t0\",\"expires_in\":900}}")
+    s
+}
+
+test "登录后读取单词，请求带上凭据" {
+    let s = app.State.new()
+    s.user = "carol"
+    s.password.it = "secret-1"
+    let asks = send(mut s, app.Msg.SignIn)
+    assert asks[0] is .Http { call } && call.method == "POST" && call.url.ends_with("/v1/auth/native/login")
+    assert s.busy.it
+    let next = answer(mut s, "login", 200, "{\"data\":{\"access_token\":\"t0\"}}")
+    assert next[0] is .Http { call } && call.id == "words" && call.headers[0] == "Authorization: Bearer t0"
+    let _ = answer(mut s, "words", 200, "{\"data\":[{\"id\":1,\"name\":\"苹果\",\"created_at\":\"2026-12-29T00:00:00Z\"}]}")
+    assert s.words.it.len() == 1 && s.words.it[0].name == "苹果"
+    assert !s.busy.it
+}
+
+test "密码和凭据不会写进保存的数据" {
+    let s = signed_in()
+    assert s.password.it == "" && s.token.it == "t0"
+    s.password.it = "secret-1"
+    let kept = std.json.encode<app.State>(s)
+    assert !kept.contains("secret-1") && !kept.contains("t0")
+}
+
+test "断网时留住已输入的内容，可以重试" {
+    let s = signed_in()
+    s.draft = "香蕉"
+    let _ = send(mut s, app.Msg.Add)
+    let _ = send(mut s, app.Msg.Device(.No { name: "add", why: .Offline }))
+    assert s.draft == "香蕉" && !s.busy.it
+    assert s.note.it.contains("连不上")
+}
+
+test "密码不对或登录过期时回到登录" {
+    let s = signed_in()
+    let _ = answer(mut s, "words", 401, "{}")
+    assert s.token.it == "" && s.note.it.contains("重新登录")
+    let _ = answer(mut s, "login", 401, "{}")
+    assert s.note.it.contains("密码不对")
+}

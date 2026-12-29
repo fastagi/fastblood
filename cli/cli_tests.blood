@@ -42,6 +42,7 @@ test "new takes its options in any order" {
     let n = fastblood.wanted(["--template", "list", "notes", "--id", "com.example.notes"])?
     assert n.dir == "notes" && n.template == "list" && n.id == "com.example.notes"
     assert fastblood.wanted(["notes"])?.template == "tasks"
+    assert !fastblood.wanted(["notes"])?.local && fastblood.wanted(["notes", "--local"])?.local
     let none: Vec<str> = []
     assert (try fastblood.wanted(none.view_of())).is_err()
     assert (try fastblood.wanted(["notes", "--id"])).is_err()

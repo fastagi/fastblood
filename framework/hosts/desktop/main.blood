@@ -9,7 +9,7 @@ fn on(mut m: runtime.Model, move msg: app.Msg, mut c: ui.Cmds<app.Msg>) {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host } {
+    provide { ui.WindowHost, std.sys.Host, NetSys } {
         let dir = data_dir(ID)
         let saved = if dir is .Some(d) { read_saved(d) } else { [] }
         let restored = fast.load<app.State>(saved.view_of()) is .Some(_)
@@ -21,14 +21,19 @@ pub fn main() -> u8 {
         let m = runtime.Model.open(.Desktop, saved.view_of(), std.os.args())
         let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
         defer r.close()
+        let net = Net {}
+        defer NetSys.close()
         let last_save: u64 = 0
         let woken = false
         let front = false
         while r.next(mut m,
-            { m, mut sh => sh.window_with(ui.app.MAIN, TITLE, ui.app.WindowSpec {
-                kind: .Standard { initial_size: ui.Size { w: WIDTH, h: HEIGHT }, min: .Some(ui.Size { w: MIN_WIDTH, h: MIN_HEIGHT }) }
-                theme: if m.dark() { .Dark } else { .Light }
-            }) },
+            { m, mut sh =>
+                sh.window_with(ui.app.MAIN, TITLE, ui.app.WindowSpec {
+                    kind: .Standard { initial_size: ui.Size { w: WIDTH, h: HEIGHT }, min: .Some(ui.Size { w: MIN_WIDTH, h: MIN_HEIGHT }) }
+                    theme: if m.dark() { .Dark } else { .Light }
+                })
+                if net.fd is .Some(fd) { sh.fd(fd, runtime.wake()) }
+            },
             { _, m, mut v => runtime.draw(m, mut v) },
             { mut m, move x, mut c => on(mut m, move x, mut c) },
         ) {
@@ -41,12 +46,19 @@ pub fn main() -> u8 {
                 let _ = r.send(mut m, ui.app.MAIN, app.Msg.Device(.Front), { mut m, move x, mut c => on(mut m, move x, mut c) })
             }
             front = now_front
+            let heard = net.answers()
+            for a in move heard {
+                let _ = r.send(mut m, ui.app.MAIN, app.Msg.Device(move a), { mut m, move x, mut c => on(mut m, move x, mut c) })
+            }
             for a in m.take_asks() {
                 match a {
                     .Clip { text } => { let _ = ui.WindowHost.clipboard_write(r.window_handle(ui.app.MAIN), std.bytes.of_str(text)) }
                     .Paste => {
                         let text = ui.engine.host_clipboard_read(r.window_handle(ui.app.MAIN)) ?? ""
                         let _ = r.send(mut m, ui.app.MAIN, app.Msg.Device(.Pasted { text }), { mut m, move x, mut c => on(mut m, move x, mut c) })
+                    }
+                    .Http { call } => if net.start(call) is .Some(no) {
+                        let _ = r.send(mut m, ui.app.MAIN, app.Msg.Device(no), { mut m, move x, mut c => on(mut m, move x, mut c) })
                     }
                     .Asset { name } => {
                         let _ = r.send(mut m, ui.app.MAIN, app.Msg.Device(read_asset(assets, name)), { mut m, move x, mut c => on(mut m, move x, mut c) })

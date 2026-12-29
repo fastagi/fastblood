@@ -1,0 +1,131 @@
+/// Words kept on the server. Sign in, add a word, and it is there again after the next sign-in.
+///
+/// Before the first run, add the feature to the server. In `server/`:
+///   go run ./cmd/cli make:module Word
+///   go run ./cmd/dev sync
+/// and set `OPTIONAL_STARTERS=word` in `.env`. Everyone who signs in sees all words until you add an
+/// owner to them: see `server/docs/ADDING_MODULE.md`.
+namespace app
+
+/// The server of `fastblood dev server`. Put the https:// address of yours here before you give the app away.
+pub const SERVER: str = "http://127.0.0.1:8025"
+
+@derive(std.Json)
+pub struct State {
+    pub user: str = ""
+    /// These are only in memory. The state is saved as plain text, so a password or token can't be in it.
+    pub password: fast.Live<str> = fast.Live.new()
+    pub token: fast.Live<str> = fast.Live.new()
+    pub words: fast.Live<Vec<Word>> = fast.Live.new()
+    pub busy: fast.Live<bool> = fast.Live.new()
+    pub note: fast.Live<str> = fast.Live.new()
+    pub draft: str = ""
+}
+
+pub enum Msg { User(str), Password(str), SignIn, Draft(str), Add, Reload, Device(fast.Answer) }
+
+// What travels. The shapes are in `api/openapi.yaml`.
+@derive(std.Json)
+struct Login { username: str, password: str }
+@derive(std.Json)
+struct Session { access_token: str }
+@derive(std.Json)
+struct NewWord { name: str }
+@derive(std.Json)
+pub struct Word { pub id: u64, pub name: str }
+@derive(std.Json)
+struct Reply<T> { data: T }
+
+pub fn State.new() -> State { State {} }
+
+pub fn begin(mut _s: State, _start: fast.Start, mut _fx: fast.Fx<Msg>) {}
+
+pub fn look(_s: State, e: fast.Env) -> fast.Env { fast.Env { ..e } }
+
+pub fn draw(s: State, e: fast.Env, mut v: ui.View<Msg>) {
+    fast.page(mut v, e, "单词") { mut v =>
+        if s.token.it.is_empty() {
+            fast.field(mut v, e, "user", "用户名", s.user) { move t => Msg.User(move t) }
+            fast.field(mut v, e, "password", "密码", s.password.it) { move t => Msg.Password(move t) }
+            fast.button(mut v, e, "in", "登录", !s.busy.it && !s.user.is_empty() && !s.password.it.is_empty(), Msg.SignIn)
+        } else {
+            v.row("new", ui.Box { gap: 10.0 }) { mut v =>
+                fast.field(mut v, e, "draft", "新单词", s.draft) { move t => Msg.Draft(move t) }
+                fast.button(mut v, e, "add", "添加", !s.busy.it && !s.draft.trim().is_empty(), Msg.Add)
+            }
+            fast.section(mut v, e, "list", "${s.words.it.len()} 个单词") { mut v =>
+                for i in 0..s.words.it.len() { v.col_ix(i, ui.Box {}) { mut v => fast.row(mut v, e, "word", s.words.it[i].name, "") } }
+            }
+            fast.button(mut v, e, "again", "刷新", !s.busy.it, Msg.Reload)
+        }
+        let small = v.style(ui.Style { color: .Some(e.colors().muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+        v.text_box("note", s.note.it, .Fill, .Hug, small)
+    }
+}
+
+fn ask(mut s: State, mut fx: fast.Fx<Msg>, move c: fast.Call) {
+    s.busy.it = true
+    s.note.it = "请稍候…"
+    fx.http(move c)
+}
+
+fn load(mut s: State, mut fx: fast.Fx<Msg>) {
+    let c = fast.Call.get("words", "$SERVER/v1/words?per_page=100").bearer(s.token.it)
+    ask(mut s, mut fx, move c)
+}
+
+pub fn on(mut s: State, move msg: Msg, mut fx: fast.Fx<Msg>) {
+    match move msg {
+        .User(t) => s.user = move t
+        .Password(t) => s.password.it = move t
+        .Draft(t) => s.draft = move t
+        .SignIn => {
+            let body = std.json.encode<Login>(Login { username: s.user.clone(), password: s.password.it.clone() })
+            ask(mut s, mut fx, fast.Call.post("login", "$SERVER/v1/auth/native/login", body))
+        }
+        .Add => {
+            let body = std.json.encode<NewWord>(NewWord { name: s.draft.trim().clone() })
+            let c = fast.Call.post("add", "$SERVER/v1/words", body).bearer(s.token.it)
+            ask(mut s, mut fx, move c)
+        }
+        .Reload => load(mut s, mut fx)
+        .Device(.Http { id, status, body }) => { s.busy.it = false; heard(mut s, mut fx, id, status, body.view_of()) }
+        // What people typed stays, so they can try again.
+        .Device(.No { why, .. }) => {
+            s.busy.it = false
+            s.note.it = match why {
+                .Offline => "连不上服务器，请检查网络后重试"
+                .TimedOut => "服务器太久没有回应，请重试"
+                .Untrusted => "这个服务器的连接不安全，已停止"
+                .Unsupported => "这个平台还不能联网"
+                _ => "出错了，请重试"
+            }
+        }
+        .Device(_) => {}
+    }
+}
+
+fn heard(mut s: State, mut fx: fast.Fx<Msg>, id: str, status: u16, body: [u8]) {
+    if status == 401 {
+        s.note.it = if id == "login" { "用户名或密码不对" } else { "登录已过期，请重新登录" }
+        s.token.it = ""
+        return
+    }
+    if status < 200 || status > 299 { s.note.it = "服务器出错了（$status）"; return }
+    s.note.it = ""
+    let text = std.text.from_utf8_slice(body) catch { _ => { s.note.it = "看不懂服务器的回答"; return } }
+    match id {
+        "login" => {
+            let r = std.json.decode<Reply<Session>>(text) catch { _ => { s.note.it = "看不懂服务器的回答"; return } }
+            s.token.it = r.data.access_token.clone()
+            s.password.it = ""
+            load(mut s, mut fx)
+        }
+        "add" => { s.draft = ""; load(mut s, mut fx) }
+        _ => {
+            let r = std.json.decode<Reply<Vec<Word>>>(text) catch { _ => { s.note.it = "看不懂服务器的回答"; return } }
+            let Reply { data } = move r
+            s.words.it = move data
+        }
+    }
+}

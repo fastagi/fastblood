@@ -1,0 +1,19 @@
+/// The Go server in `server/`. Its own `cmd/dev` does the work, so it can be used without `fastblood`.
+namespace fastblood
+
+/// `verb` is `run` or `check`.
+pub fn server(verb: str) needs { std.sys.Fs, std.sys.Process } fails { Stop, std.sys.IoError } {
+    if !there("server/go.mod") { fail Stop { why: "this app has no server: it was made with --local" } }
+    if ask(["go", "version"]) is .None { fail Stop { why: "missing Go 1.26 or newer: https://go.dev/dl" } }
+    // Not `go run`: it answers with a failure when Ctrl+C stops the server.
+    call_in("server", ["go", "build", "-o", ".data/dev", "./cmd/dev"])?
+    if verb == "run" { call_in("server", ["./.data/dev"])? } else { call_in("server", ["./.data/dev", verb.clone()])? }
+}
+
+/// Everything that must hold before a change is done, with one command.
+pub fn check() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Stop, std.sys.IoError } {
+    let _ = open_project()?
+    call(["blood", "test"])?
+    if there("server/go.mod") { server("check")? }
+    say("Everything is in order.")
+}

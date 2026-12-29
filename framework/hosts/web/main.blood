@@ -60,6 +60,7 @@ pub fn ask(handle: u64, mut out: [u8]) -> u32 {
                 .Asset { name } => p.now = "asset\n$name"
                 // Browsers let a page read the clipboard only after a question to the person.
                 .Paste => runtime.deliver(mut p.surface.win, mut p.model, runtime.no_paste())
+                .Http { call } => runtime.deliver(mut p.surface.win, mut p.model, runtime.no_http(call))
             }
         }
         if p.now.is_empty() { return 0 }
