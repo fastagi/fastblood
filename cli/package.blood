@@ -1,0 +1,5 @@
+/// The `fastblood` command.
+Package {
+    name: "fastblood"
+    entry: "fastblood.main"
+}

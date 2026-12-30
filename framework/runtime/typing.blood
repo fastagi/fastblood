@@ -1,0 +1,28 @@
+/// Text fields on phones, where the system's own keyboard does the typing.
+namespace runtime
+
+/// The text field people type in, and its text.
+pub struct Typing { pub id: ui.Id, pub text: str }
+
+pub fn typing(w: ui.Scene<app.Msg>) -> Option<Typing> {
+    let id = w.focused()
+    let .Some(f) = ui.engine.current_field(w, id) else { return .None }
+    if !(f.kind is .SingleLine) || f.read_only { return .None }
+    let .Some((at, len)) = ui.engine.current_span(w, id) else { return .None }
+    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+    let text = std.text.from_utf8_slice(bytes[at.to_u64()..at.to_u64() + len.to_u64()]) catch { _ => return .None }
+    .Some(Typing { id, text })
+}
+
+/// Both phones send the whole text of the field after each edit, also halfway through a Chinese or
+/// Japanese word. This makes it the text of the field in focus.
+pub fn replace(mut w: ui.Scene<app.Msg>, mut m: Model, text: str) {
+    let .Some(now) = typing(w) else { return }
+    if now.text == text { return }
+    w.input_with(mut m, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, draw, on)
+    if text.is_empty() {
+        w.input_with(mut m, .Key { key: .Backspace }, draw, on)
+    } else {
+        w.input_with(mut m, .Commit { text: text.clone() }, draw, on)
+    }
+}

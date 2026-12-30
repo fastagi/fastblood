@@ -1,0 +1,7 @@
+/// `fastblood` writes this file from `fastblood.json`.
+namespace desktop
+
+const TITLE: str = "FastBlood"
+const ID: str = "dev.fastblood.tasks"
+const WIDTH: f32 = 900.0
+const HEIGHT: f32 = 640.0

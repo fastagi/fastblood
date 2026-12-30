@@ -1,0 +1,55 @@
+/// Running other programs and copying folders.
+namespace fastblood
+
+/// Runs a program with its output on the terminal.
+pub fn call(words: [str]) needs { std.sys.Process } fails { Stop, std.sys.IoError } {
+    let c = std.sys.command(words[0])
+    for i in 1..words.len() { c.args.push(words[i].clone()) }
+    c.stdout = .Inherit
+    c.stderr = .Inherit
+    let out = std.sys.Process.run_status(c) catch { std.sys.IoError { kind, .. } => fail Stop { why: "can't run ${words[0]}: $kind" } }
+    if !(out.status is .Code { code: 0 }) { fail Stop { why: "${words[0]} failed (${out.status})" } }
+}
+
+/// What a program prints, or `.None` if it isn't there or fails.
+pub fn ask(words: [str]) -> Option<str> needs { std.sys.Process } {
+    let c = std.sys.command(words[0])
+    for i in 1..words.len() { c.args.push(words[i].clone()) }
+    try {
+        let out = std.sys.Process.run_status(c)?
+        if out.status is .Code { code: 0 } { Option.Some(out.stdout.trim()) } else { .None }
+    } catch { _ => .None }
+}
+
+pub fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+pub fn copy_tree(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } { copy_files(from, to, true)? }
+
+/// `tests: false` leaves the framework's own tests out: they are about the starter app, not this one.
+pub fn copy_files(from: str, to: str, tests: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to)?
+    for e in std.sys.Fs.list(from)? {
+        if e.name == "." || e.name == ".." || e.name == ".blood" || (!tests && e.name.ends_with("_tests.blood")) { continue }
+        let a = "$from/${e.name}"
+        let b = "$to/${e.name}"
+        if e.kind is .Dir { copy_files(a, b, tests)? } else { let _ = std.sys.Fs.copy_file(a, b)? }
+    }
+}
+
+/// A number that changes when a file in `dir` is added, removed or saved.
+pub fn stamp(dir: str) -> u64 needs { std.sys.Fs } {
+    let h: u64 = 1469598103934665603
+    let entries = std.sys.Fs.list(dir) catch { _ => return 0 }
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        let path = "$dir/${e.name}"
+        let one = if e.kind is .Dir { stamp(path) } else {
+            try { let s = std.sys.Fs.stat(path)?; s.modified.ns.to_u64() ^ s.len } catch { _ => 0u64 }
+        }
+        h = mix(mix(h, one), e.name.len())
+    }
+    h
+}
+
+@overflow(wrap)
+fn mix(h: u64, x: u64) -> u64 { (h ^ x) * 1099511628211 }

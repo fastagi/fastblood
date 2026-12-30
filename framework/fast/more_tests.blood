@@ -1,0 +1,38 @@
+namespace fast.tests
+
+test "a name of a file can't leave assets/" {
+    for ok in ["words.txt", "en/words.txt", "a..b"] { assert fast.good_asset(ok) }
+    for bad in ["", "/etc/passwd", "../x", "a/../../x", "a//b", "./x", "a\\b", "C:x"] { assert !fast.good_asset(bad) }
+}
+
+test "a list stops at its first and its last row" {
+    let top = fast.Scroll {}
+    assert top.by(-50.0, 100, 40.0, 400.0).y == 0.0
+    assert top.by(1.0e12, 100, 40.0, 400.0).y == 3600.0
+    // Shorter than its view: it can't be scrolled at all.
+    assert top.by(50.0, 3, 40.0, 400.0).y == 0.0
+}
+
+test "a million rows declare only those on screen" {
+    let (first, end) = fast.Scroll { y: 20_000_010.0 }.span(1_000_000, 40.0, 400.0)
+    assert first == 500_000 && end == 500_012
+    let (a, b) = fast.Scroll {}.span(0, 40.0, 400.0)
+    assert a == 0 && b == 0
+}
+
+test "a list that became shorter shows its last rows" {
+    let (first, end) = fast.Scroll { y: 9_000.0 }.span(5, 40.0, 400.0)
+    assert first < 5 && end == 5
+}
+
+@derive(std.Json)
+struct Kept { word: str = "", all: fast.Live<Vec<str>> = fast.Live.new() }
+
+test "live data is not saved, and is empty after a restart" {
+    let text = std.json.encode<Kept>(Kept { word: "a", all: fast.Live<Vec<str>> { it: ["x", "y"] } })
+    assert !text.contains("x")
+    let back = std.json.decode<Kept>(text)?
+    assert back.word == "a" && back.all.it.is_empty()
+    // Also when the older version did not have the field.
+    assert std.json.decode<Kept>("{\"word\":\"b\"}")?.word == "b"
+}
