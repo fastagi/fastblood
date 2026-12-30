@@ -5,6 +5,7 @@
 //	go run ./cmd/dev db       start only the database
 //	go run ./cmd/dev test     run every test against a new, empty database
 //	go run ./cmd/dev check    formatting, vet, architecture rules, then every test
+//	go run ./cmd/dev add word make a feature, regenerate, and turn it on (--shared, --team)
 //	go run ./cmd/dev sync     regenerate what is generated after a module or migration was added
 package main
 
@@ -33,6 +34,8 @@ const (
 	database = "app"
 	testDSN  = "FASTBLOOD_TEST_POSTGRES_DSN"
 )
+
+var errRoot = errors.New("PostgreSQL refuses to run as root: use an ordinary user, or set " + testDSN + " to a PostgreSQL that already runs")
 
 func main() {
 	verb, args := "serve", []string{}
@@ -71,8 +74,10 @@ func run(verb string, args []string) error {
 		return withTestDatabase(func(vars []string) error { return test(vars, args) })
 	case "sync":
 		return synchronize()
+	case "add":
+		return add(args)
 	default:
-		return fmt.Errorf("unknown command %q: use db, test, check, sync, or nothing to serve", verb)
+		return fmt.Errorf("unknown command %q: use add, db, test, check, sync, or nothing to serve", verb)
 	}
 }
 
@@ -131,7 +136,7 @@ func withTestDatabase(use func(vars []string) error) error {
 
 func startPostgres(directory string, port int) (func() error, error) {
 	if os.Geteuid() == 0 {
-		return nil, errors.New("PostgreSQL refuses to run as root: use an ordinary user, or set " + testDSN + " to a PostgreSQL that already runs")
+		return nil, errRoot
 	}
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return nil, err
@@ -187,6 +192,50 @@ func static() error {
 		"-orgscope.baseline=cmd/tools/archlint/orgscope/baseline.txt", "./internal/modules/..."); err != nil {
 		return err
 	}
+	return nil
+}
+
+// add makes a feature and turns it on: what make:module, sync and starter:enable do one by one.
+func add(args []string) error {
+	name, scope := "", "--scope=user"
+	for _, argument := range args {
+		switch {
+		case argument == "--shared":
+			scope = ""
+		case argument == "--team":
+			scope = "--scope=organization"
+		case strings.HasPrefix(argument, "-") || name != "":
+			return fmt.Errorf("unexpected %q: use add <name> [--shared|--team]", argument)
+		default:
+			name = argument
+		}
+	}
+	if name == "" {
+		return errors.New("name the feature: add word")
+	}
+	if os.Geteuid() == 0 && os.Getenv(testDSN) == "" {
+		// Said now, because half a feature is worse than none.
+		return errRoot
+	}
+	words := []string{"go", "run", "./cmd/cli", "make:module", name, "--no-steps"}
+	starters := []string{strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(name))}
+	if scope != "" {
+		words = append(words, scope)
+	}
+	if scope == "--scope=organization" {
+		starters = append([]string{"organization"}, starters...)
+	}
+	if err := start(nil, words...); err != nil {
+		return err
+	}
+	if err := synchronize(); err != nil {
+		return err
+	}
+	if err := start(nil, append([]string{"go", "run", "./cmd/cli", "starter:enable"}, starters...)...); err != nil {
+		return err
+	}
+	fmt.Println("\nReady: serve again and the routes are there. See them in ../api/openapi.yaml.")
+	fmt.Println("It has one field, `name`. To add others, follow docs/ADDING_MODULE.md, \"Fields\".")
 	return nil
 }
 

@@ -5,7 +5,7 @@ Go with Gin, GORM, Wire and PostgreSQL. Go module: `app.local/server`. Run comma
 | To | Run |
 |---|---|
 | Serve on http://localhost:8025, with its own database | `go run ./cmd/dev` |
-| Add a feature | `go run ./cmd/cli make:module word` (`--scope=organization` for data of a team) |
+| Add a feature | `go run ./cmd/dev add word`: people see only their own (`--shared`: everyone sees all, `--team`: an organization's) |
 | Regenerate after adding a module or migration | `go run ./cmd/dev sync` |
 | Test one package against a database | `go run ./cmd/dev test ./internal/modules/word` |
 | Check everything | `go run ./cmd/dev check` |

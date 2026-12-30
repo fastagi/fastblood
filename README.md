@@ -19,6 +19,7 @@ fastblood new my-app      # 默认带 Go 后端；纯本地工具加 --local；�
 cd my-app
 fastblood dev             # 运行，保存 app/ 里的文件后自动重启
 fastblood dev server      # 运行后端，自带数据库，需要 Go 1.26 以上
+fastblood add word        # 给后端加一个功能：接口、数据表和测试，每个人只看到自己的数据
 fastblood check           # 检查并测试客户端和后端
 fastblood build           # 或 build android、build ios、build web
 ```

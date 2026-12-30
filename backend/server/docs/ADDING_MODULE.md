@@ -5,8 +5,13 @@ Use this path for starter-style, route-owning backend behavior.
 ## Generate A Wired Starter
 
 ```bash
-go run ./cmd/cli make:module BlogPost
+go run ./cmd/dev add BlogPost            # everyone has their own
+go run ./cmd/dev add BlogPost --team     # an organization has them, see below
+go run ./cmd/dev add BlogPost --shared   # every signed-in user sees and changes all of them
 ```
+
+This runs `make:module` with a `--scope`, then `sync`, then `starter:enable`. The new routes work at
+once.
 
 The generator creates `internal/modules/blog_post/` (package `blogpost`) with the domain entity,
 persistence, service, handler, `auth`-protected CRUD routes, error-mapping hook, provider set, starter
@@ -14,12 +19,15 @@ manifest, and a service test; a frozen SQL migration; and it registers `config.S
 optional starter in `internal/starter/defaults.go`. A generator test compiles this output against the
 real module and runs its tests. Then:
 
-1. Replace the placeholder `name` field in the contract (`../api/openapi.yaml`, which the generator
-   has already extended), the DTOs, the model and the migration, and add record ownership: generated
-   routes only require a signed-in user.
+### Fields
+
+1. Replace or extend the placeholder `name` field in the contract (`../api/openapi.yaml`, which the
+   generator has already extended), the domain entity, the DTOs, the model, `Update` in the
+   repository, and the migration. A migration that has already run on your database is not run
+   again: write a new one with `make:migration`.
 2. Run `go run ./cmd/dev sync`. It regenerates the Wire graph, the starter table and the schema
    snapshot. Review the diff.
-3. Enable it with `OPTIONAL_STARTERS=blogpost` in `.env` and run `go run ./cmd/dev check`.
+3. Run `go run ./cmd/dev check`.
 
 The steps below describe the same structure for a starter written by hand.
 

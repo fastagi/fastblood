@@ -1,10 +1,6 @@
 /// Words kept on the server. Sign in, add a word, and it is there again on the next start.
 ///
-/// Before the first run, add the feature to the server. In `server/`:
-///   go run ./cmd/cli make:module Word
-///   go run ./cmd/dev sync
-/// and set `OPTIONAL_STARTERS=word` in `.env`. Everyone who signs in sees all words until you add an
-/// owner to them: see `server/docs/ADDING_MODULE.md`.
+/// Before the first run, give the server the feature: `fastblood add word`.
 namespace app
 
 /// The server of `fastblood dev server`. Put the https:// address of yours here before you give the app away.

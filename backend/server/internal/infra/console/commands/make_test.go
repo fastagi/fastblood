@@ -135,9 +135,27 @@ func TestMakeModuleGeneratesAnOrganizationScopedStarter(t *testing.T) {
 	assert.FileExists(t, filepath.Join(module, "repository_postgres_test.go"))
 }
 
+// TestMakeModuleGeneratesAUserOwnedStarter proves the --scope=user output without edits.
+func TestMakeModuleGeneratesAUserOwnedStarter(t *testing.T) {
+	tmp := assertGeneratedStarterBuildsAndPasses(t, []string{"BlogPost", "--scope=user"})
+
+	for _, path := range []string{
+		filepath.Join("internal", "domain", "blog_post.go"),
+		filepath.Join("internal", "modules", "blog_post", "handler.go"),
+		filepath.Join("internal", "modules", "blog_post", "service.go"),
+		filepath.Join("internal", "modules", "blog_post", "service_test.go"),
+		filepath.Join("internal", "modules", "blog_post", "repository.go"),
+		filepath.Join("internal", "modules", "blog_post", "repository_postgres_test.go"),
+	} {
+		content, err := os.ReadFile(filepath.Join(tmp, path))
+		require.NoError(t, err)
+		assert.NotContains(t, strings.ToLower(string(content)), "organization", path)
+	}
+}
+
 func TestMakeModuleRejectsUnknownScope(t *testing.T) {
 	_, _, err := parseMakeModuleArgs([]string{"BlogPost", "--scope=team"})
-	require.ErrorContains(t, err, "--scope=organization")
+	require.ErrorContains(t, err, "--scope=user or --scope=organization")
 	_, _, err = parseMakeModuleArgs([]string{"--scope=organization"})
 	require.ErrorContains(t, err, "module name is required")
 }

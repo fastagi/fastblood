@@ -7,6 +7,7 @@ import (
 	"go/format"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -298,20 +299,27 @@ func (c *MakeModuleCommand) Description() string {
 	return "Create a complete module (model, service, handler, repository)"
 }
 func (c *MakeModuleCommand) Usage() string {
-	return "make:module <name> [--scope=organization]"
+	return "make:module <name> [--scope=user|organization]"
 }
 
 // moduleScopeOrganization confines the generated starter to the verified active organization.
 const moduleScopeOrganization = "organization"
+
+// moduleScopeUser gives every record to the person who made it.
+const moduleScopeUser = "user"
+
+// noStepsOption leaves out the steps that are left to do. `cmd/dev add` does them itself.
+const noStepsOption = "--no-steps"
 
 func parseMakeModuleArgs(args []string) (name, scope string, err error) {
 	for _, argument := range args {
 		switch {
 		case strings.HasPrefix(argument, "--scope="):
 			scope = strings.TrimPrefix(argument, "--scope=")
-			if scope != moduleScopeOrganization {
-				return "", "", fmt.Errorf("unsupported --scope %q: use --scope=%s", scope, moduleScopeOrganization)
+			if scope != moduleScopeOrganization && scope != moduleScopeUser {
+				return "", "", fmt.Errorf("unsupported --scope %q: use --scope=%s or --scope=%s", scope, moduleScopeUser, moduleScopeOrganization)
 			}
+		case argument == noStepsOption:
 		case strings.HasPrefix(argument, "-"):
 			return "", "", fmt.Errorf("unknown option %q", argument)
 		case name == "":
@@ -331,7 +339,6 @@ func (c *MakeModuleCommand) Run(args []string) error {
 	if parseErr != nil {
 		return parseErr
 	}
-	scoped := scope == moduleScopeOrganization
 
 	data := moduleScaffoldData(name)
 	if err := validateModuleName(data); err != nil {
@@ -367,17 +374,22 @@ func (c *MakeModuleCommand) Run(args []string) error {
 		{filepath.Join("database", "migrations", data["MigrationID"]+".go"), migrationTemplate},
 	}
 	fragmentTemplate := openAPIFragmentTemplate
-	if scoped {
+	if scope != "" {
+		replacements, repositoryTest := scopedModuleTemplates, scopedRepositoryTestTemplate
 		fragmentTemplate = scopedOpenAPIFragmentTemplate
+		if scope == moduleScopeUser {
+			replacements, repositoryTest = ownedModuleTemplates, ownedRepositoryTestTemplate
+			fragmentTemplate = ownedOpenAPIFragment
+		}
 		for index := range files {
-			if replacement, ok := scopedModuleTemplates[files[index].template]; ok {
+			if replacement, ok := replacements[files[index].template]; ok {
 				files[index].template = replacement
 			}
 		}
 		files = append(files, struct {
 			path     string
 			template string
-		}{filepath.Join(dir, "repository_postgres_test.go"), scopedRepositoryTestTemplate})
+		}{filepath.Join(dir, "repository_postgres_test.go"), repositoryTest})
 	}
 	for _, f := range files {
 		if err := generateFile(f.path, f.template, data); err != nil {
@@ -400,6 +412,9 @@ func (c *MakeModuleCommand) Run(args []string) error {
 		c.output.Success("Updated: %s", path)
 	}
 
+	if err == nil && slices.Contains(args, noStepsOption) {
+		return nil
+	}
 	c.output.Info("Optional starter '%s' created in %s. Next steps:", data["PackageName"], dir)
 	if err != nil {
 		c.output.Info("  - Add %s to internal/infra/config/starters.go and the starter to internal/starter/defaults.go", data["StarterConst"])
@@ -407,12 +422,15 @@ func (c *MakeModuleCommand) Run(args []string) error {
 	c.output.Info("  1. Replace the placeholder `name` field in %s, dto.go, model.go, the migration and %s", dir, contractFile)
 	c.output.Info("  2. go run ./cmd/dev sync    regenerates the Wire graph, the starter table and the schema snapshot")
 	c.output.Info("  3. Set OPTIONAL_STARTERS=%s in .env, then go run ./cmd/dev check", data["PackageName"])
-	if scoped {
+	switch scope {
+	case moduleScopeOrganization:
 		c.output.Info("Every route is confined to the active organization: members read, owners and admins write.")
 		c.output.Info("Enable the organization starter too: OPTIONAL_STARTERS=organization,%s", data["PackageName"])
-	} else {
-		c.output.Info("Routes require a signed-in user but no ownership. For organization-owned data, generate with")
-		c.output.Info("--scope=organization instead; otherwise add record ownership before production use.")
+	case moduleScopeUser:
+		c.output.Info("People see and change only their own records.")
+	default:
+		c.output.Info("Every signed-in user sees and changes every record. For data of a person or a team, generate with")
+		c.output.Info("--scope=user or --scope=organization instead.")
 	}
 	return nil
 }
