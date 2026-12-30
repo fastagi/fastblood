@@ -4,7 +4,7 @@ namespace fastblood
 pub fn build_ios(c: Config) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Stop, std.sys.IoError } {
     if system() != "Darwin" { fail Stop { why: "building for iPhone needs a Mac with Xcode" } }
     let dir = "build/ios"
-    let app = "$dir/${plain(c.name)}.app"
+    let app = "$dir/${file_name(c)}.app"
     if there(dir) { std.sys.Fs.remove_tree(dir)? }
     std.sys.Fs.make_dir_all(app)?
     call(["blood", "build", "ios", "--emit", "staticlib", "--target", "ios-sim-arm64", "--emit-header", "$dir/BloodApp.h", "-o", "$dir/libapp.a"])?

@@ -1,7 +1,7 @@
 /// An app's folder: `fastblood.json`, `app/`, the framework in `.fastblood/`, and `build/`.
 namespace fastblood
 
-@derive(std.Json) pub struct Window { pub width: u64 = 900, pub height: u64 = 640 }
+@derive(std.Json) pub struct Window { pub width: u64 = 900, pub height: u64 = 640, pub min_width: u64 = 320, pub min_height: u64 = 320 }
 
 @derive(std.Json)
 pub struct Config {
@@ -34,6 +34,14 @@ pub fn plain(name: str) -> str {
         if b >= 65 && b <= 90 { out.push_byte(b + 32) } else if letter(b) || (b >= 48 && b <= 57 && !out.is_empty()) { out.push_byte(b) }
     }
     if out.is_empty() { "app" } else { out }
+}
+
+/// What the program's file is called. A name without Latin letters, such as 词典, takes the end of the ID.
+pub fn file_name(c: Config) -> str {
+    let p = plain(c.name)
+    if p != "app" { return p }
+    let parts = c.id.split(".")
+    parts[parts.len() - 1].clone()
 }
 
 pub fn parse(text: str) -> Config fails { Stop } {
@@ -79,6 +87,8 @@ const TITLE: str = \"${c.name}\"
 const ID: str = \"${c.id}\"
 const WIDTH: f32 = ${c.window.width}.0
 const HEIGHT: f32 = ${c.window.height}.0
+const MIN_WIDTH: f32 = ${c.window.min_width}.0
+const MIN_HEIGHT: f32 = ${c.window.min_height}.0
 "
 }
 

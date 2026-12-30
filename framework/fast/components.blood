@@ -179,12 +179,16 @@ pub fn button<Msg>(mut v: ui.View<Msg>, e: Env, key: str, label: str, on: bool, 
 
 /// One line of typed text. The app keeps the text and gets the new one after each change.
 pub fn field<Msg>(mut v: ui.View<Msg>, e: Env, key: str, hint: str, value: str, send: |move str| -> Msg) {
+    let st = field_style(mut v, e, value.is_empty())
+    v.field(key, hint, value, ui.FieldSpec { h: .Fixed(e.target()), style: st }) { move x => send(move x) }
+}
+
+fn field_style<Msg>(mut v: ui.View<Msg>, e: Env, empty: bool) -> ui.StyleId {
     let t = e.colors()
-    let st = v.style(ui.Style {
+    v.style(ui.Style {
         radius: 10.0, pad: ui.Insets.xy(12.0, 8.0), border_w: 1.0
         bg: .Some(t.surface), border: .Some(t.border), caret_ink: .Some(e.accent)
-        color: .Some(if value.is_empty() { t.muted.with_alpha(0.7) } else { t.text })
+        color: .Some(if empty { t.muted.with_alpha(0.7) } else { t.text })
         font: ui.Font.sized(15.0, ui.FACE_REGULAR)
     })
-    v.field(key, hint, value, ui.FieldSpec { h: .Fixed(e.target()), style: st }) { move x => send(move x) }
 }

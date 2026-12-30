@@ -50,9 +50,22 @@ pub fn ask(handle: u64, mut out: [u8]) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
     defer { std.hot.box_put<Page>(handle, move p) }
     if p.now.is_empty() {
-        if p.model.asks.is_empty() { return 0 }
-        let next = p.model.asks.remove(0) catch { _ => return 0 }
-        p.now = match next { .Clip { text } => "clip\n$text", .Asset { name } => "asset\n$name" }
+        // An app that asks again each time it is refused must not hang the page.
+        for _ in 0..8 {
+            if !p.now.is_empty() { break }
+            if p.model.asks.is_empty() { return 0 }
+            let next = p.model.asks.remove(0) catch { _ => return 0 }
+            match next {
+                .Clip { text } => p.now = "clip\n$text"
+                .Asset { name } => p.now = "asset\n$name"
+                // Browsers let a page read the clipboard only after a question to the person.
+                .Paste => runtime.deliver(mut p.surface.win, mut p.model, runtime.no_paste())
+                .Http { call } => runtime.deliver(mut p.surface.win, mut p.model, runtime.no_http(call))
+                // A browser has no safe place that a page's own code can read and other code can't.
+                .Keep { name, .. } | .Recall { name } | .Forget { name } => runtime.deliver(mut p.surface.win, mut p.model, runtime.no_safe(name))
+            }
+        }
+        if p.now.is_empty() { return 0 }
     }
     let n = p.now.len()
     if n <= out.len() {

@@ -13,7 +13,7 @@ pub fn server(verb: str) needs { std.sys.Fs, std.sys.Process } fails { Stop, std
 /// Everything that must hold before a change is done, with one command.
 pub fn check() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Stop, std.sys.IoError } {
     let _ = open_project()?
-    call(["blood", "test", "app"])?
+    call(["blood", "test"])?
     if there("server/go.mod") { server("check")? }
     say("Everything is in order.")
 }

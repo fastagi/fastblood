@@ -10,3 +10,62 @@ test "a narrow web page gets touch sizes" {
     assert e.at_width(390.0).target() == 48.0
     assert e.at_width(900.0).target() == 36.0
 }
+
+test "an app reads the clipboard only when it asks to" {
+    let fx = fast.Fx.new<u64>()
+    assert fx.asks.is_empty()
+    fx.paste()
+    assert fx.asks == [fast.Ask.Paste]
+}
+
+test "a call goes to another computer only encrypted" {
+    assert Call.get("a", "https://example.com/v1/words").is_safe()
+    assert Call.get("a", "http://127.0.0.1:8080/v1/words").is_safe()
+    assert Call.get("a", "http://localhost").is_safe()
+    for url in ["http://example.com", "http://localhost.example.com", "http://localhost:1@example.com/", "http://127.0.0.1@example.com", "ftp://localhost", "file:///etc/passwd", ""] {
+        assert !Call.get("a", url).is_safe()
+    }
+}
+
+test "a call can't smuggle in a header" {
+    assert !Call.get("a", "https://example.com").bearer("x\r\nHost: evil").is_safe()
+    assert Call.post("a", "https://example.com", "{}").bearer("x").headers == ["Content-Type: application/json", "Authorization: Bearer x"]
+}
+
+fn edit(mut s: Secret, op: ui.FieldOperation, text: str, from: u64, to: u64) {
+    s.shown.select(from * DOT_LEN, to * DOT_LEN)
+    let selection = s.shown.selection
+    s.change(ui.FieldChange { operation: op, text: text.clone(), selection })
+}
+
+test "a password shows as dots and is edited where the cursor is" {
+    let s = Secret {}
+    edit(mut s, .Type, "pässwort", 0, 0)
+    assert s.text() == "pässwort" && s.shown.value == "••••••••"
+    edit(mut s, .Backspace, "", 2, 2)
+    assert s.text() == "psswort" && s.shown.value == "•••••••"
+    edit(mut s, .Type, "密", 1, 3)
+    assert s.text() == "p密wort" && s.shown.value == "••••••"
+    edit(mut s, .ForwardDelete, "", 0, 0)
+    assert s.text() == "密wort"
+    edit(mut s, .Undo, "", 0, 0)
+    edit(mut s, .Cut, "", 0, 5)
+    assert s.text() == "密wort" && s.shown.value == "•••••"
+}
+
+test "a phone sends the whole field, dots and all" {
+    let s = Secret {}
+    edit(mut s, .Commit, "a", 0, 0)
+    edit(mut s, .Commit, "•b", 0, 1)
+    edit(mut s, .Commit, "•c•", 0, 2)
+    assert s.text() == "acb"
+    // Which dot went is unknown, so nothing wrong may stay.
+    edit(mut s, .Commit, "••", 0, 3)
+    assert s.is_empty() && s.shown.value == ""
+}
+
+test "a password is never saved" {
+    let s = Secret {}
+    s.put("hunter2")
+    assert !std.json.encode<Secret>(s).contains("hunter2")
+}

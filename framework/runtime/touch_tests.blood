@@ -126,6 +126,7 @@ test "a phone answers wishes it can't do yet, so none stays behind" {
     let r = Rig.open([], 390, 800)
     r.m.asks.push(.Asset { name: "words.txt" })
     r.m.asks.push(.Clip { text: "x" })
+    r.m.asks.push(.Paste)
     runtime.refuse(mut r.s.inner.window, mut r.m)
     assert r.m.asks.is_empty()
 }

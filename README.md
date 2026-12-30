@@ -15,7 +15,7 @@ blood build fastblood.main -o bin/fastblood
 export PATH="$PWD/bin:$PATH"
 
 fastblood doctor          # 这台电脑能打包什么，还缺什么
-fastblood new my-app      # 默认带 Go 后端；纯本地工具加 --local；加 --template list 从长列表示例开始
+fastblood new my-app      # 默认带 Go 后端；纯本地工具加 --local；加 --template list 从长列表示例开始，words 从登录并存取后端数据的示例开始
 cd my-app
 fastblood dev             # 运行，保存 app/ 里的文件后自动重启
 fastblood dev server      # 运行后端，自带数据库，需要 Go 1.26 以上
@@ -34,7 +34,7 @@ fastblood build           # 或 build android、build ios、build web
 | `assets/` | 随应用发布的数据文件，可以没有 |
 | `fastblood.json` | 名称、ID、版本、语言、窗口大小 |
 | `api/openapi.yaml` | 客户端和后端之间的接口定义 |
-| `server/` | Go 后端，先看里面的 `AGENTS.md`。客户端还不能联网，现在只能单独使用它 |
+| `server/` | Go 后端，先看里面的 `AGENTS.md`。客户端用 `fx.http` 调用它 |
 | `.fastblood/` | 框架，由 `fastblood` 自动更新，不要改 |
 | `build/` | 打包结果 |
 
@@ -47,8 +47,13 @@ fastblood build           # 或 build android、build ios、build web
 | 写法 | 作用 | Linux、Mac | 浏览器 | 手机 |
 |---|---|---|---|---|
 | `fx.clip(text)` | 复制文字 | 有 | 有 | 还没有，不起作用 |
+| `fx.paste()` | 读剪贴板，结果是 `Msg.Device(.Pasted { text })`。只在用户要求时用 | 有 | 回答 `Unsupported` | 回答 `Unsupported` |
+| `fx.http(fast.Call.get("words", url))` | 调用服务器，结果是 `Msg.Device(.Http { id, status, body })`，失败时是 `.No`，会说明是连不上、超时还是不安全 | Linux 有，Mac 没试过 | 回答 `Unsupported` | 回答 `Unsupported` |
+| `fx.keep`、`fx.recall`、`fx.forget` | 在系统的安全存储里存、取、删登录凭据 | Linux 有，Mac 还没做 | 回答 `Unsupported` | 回答 `Unsupported` |
 | `fx.asset("words.txt")` | 读 `assets/` 里的文件，结果作为 `Msg.Device` 回来 | 有 | 有 | 还没有，回答 `Unsupported` |
 | `fx.ui.focus(..)`、`fx.ui.after(..)` | Blood 自带的界面命令 | 有 | 有 | 有 |
+
+在电脑上，用户来到窗口时，应用会收到 `Msg.Device(.Front)`。
 
 ## 组件
 

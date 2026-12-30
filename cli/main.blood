@@ -5,7 +5,7 @@ pub const VERSION: str = "0.2.0"
 
 const HELP: str = "fastblood ${VERSION}: one Blood codebase, desktop, mobile and web apps
 
-  fastblood new DIR [--id com.example.app] [--template tasks|list] [--local]
+  fastblood new DIR [--id com.example.app] [--template tasks|list|words] [--local]
                                              create an app and its Go server; --local: no server
   fastblood dev [android|ios|web]            run it, and run it again after every change
   fastblood dev server                       run its server, with a database of its own
@@ -53,7 +53,7 @@ fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.s
                 _ => fail unknown(what)
             }
         }
-        "test" => { let _ = open_project()?; call(["blood", "test", "app"])? }
+        "test" => { let _ = open_project()?; call(["blood", "test"])? }
         "check" => check()?
         "doctor" => doctor()
         "help" | "-h" | "--help" => say(HELP)

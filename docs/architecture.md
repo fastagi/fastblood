@@ -101,7 +101,7 @@ fastblood/
 │       ├── android/
 │       ├── ios/
 │       └── web/
-├── templates/            new 用的模板：tasks、list
+├── templates/            new 用的模板：tasks、list、words
 ├── backend/              新应用默认带的 Go 后端：api/ 和 server/
 ├── tools/                分层检查、测量、更新 Blood 的外壳代码
 ├── bench/                每帧耗时
@@ -261,9 +261,9 @@ server/
 
 ### 还没有的
 
-1. **客户端还不能调用后端。** 它没有网络、后台任务和钥匙串。HTTPS 不能用 Blood 自带的 TLS，要调用系统的网络库，每个平台写一次。
+1. 客户端用 `fx.http` 调用后端，目前只有 Linux 桌面试过，见[第 3 轮](iterations/003.md)。它用系统的 libcurl，因为 Blood 自带的 TLS 官方说不能用于正式产品。网页、Android 和 iPhone 还要各写一次。
 2. 由 `openapi.yaml` 生成 Blood 的类型和调用代码。
-3. 登录用已有的 `/v1/auth/native/login`、`refresh`、`logout`：访问令牌 15 分钟，刷新令牌每次换新，必须放进系统的钥匙串，不能写进 `state.json`。
+3. 登录用已有的 `/v1/auth/native/login`、`refresh`、`logout`：访问令牌 15 分钟，刷新令牌每次换新，放在系统的安全存储里，不写进 `state.json`。Linux 已做，见[第 4 轮](iterations/004.md)。
 4. 网站和管理后台是可选的，还没有搬。官网需要搜索引擎能读到，不适合用我们画在 canvas 上的网页版。
 5. `server/Dockerfile` 改过名字后没有重新打包试过。Mac 和 Windows 上没有运行过后端。
 
