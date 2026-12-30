@@ -12,6 +12,7 @@
 | 改某个平台 | `framework/hosts/<平台>/`。`native/` 和 `web/js/` 是从 Blood 复制的，只能用 `vendor.sh` 更新 |
 | 改命令行 | `cli/` |
 | 加模板 | `templates/<名字>/`，里面有 `workspace.blood`、`app/`，可以有 `assets/` |
+| 改新应用带的后端 | `backend/server/`，先看它的 `AGENTS.md`。`backend/AGENTS.md` 会接在应用的 `AGENTS.md` 后面 |
 
 ## 规则
 
@@ -29,6 +30,8 @@ blood check
 blood test
 tools/guards/check_layers.py
 ```
+
+改了 `backend/` 时，在 `backend/server` 里运行 `go run ./cmd/dev check`。
 
 改了宿主、命令行或模板时，再用 `fastblood new` 从零新建一个应用，运行一次。Linux 需要 `BLOOD_CC=clang-19`。
 

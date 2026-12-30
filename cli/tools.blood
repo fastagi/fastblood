@@ -2,8 +2,11 @@
 namespace fastblood
 
 /// Runs a program with its output on the terminal.
-pub fn call(words: [str]) needs { std.sys.Process } fails { Stop, std.sys.IoError } {
+pub fn call(words: [str]) needs { std.sys.Process } fails { Stop, std.sys.IoError } { call_in(".", words)? }
+
+pub fn call_in(dir: str, words: [str]) needs { std.sys.Process } fails { Stop, std.sys.IoError } {
     let c = std.sys.command(words[0])
+    c.cwd = dir.clone()
     for i in 1..words.len() { c.args.push(words[i].clone()) }
     c.stdout = .Inherit
     c.stderr = .Inherit
@@ -23,13 +26,17 @@ pub fn ask(words: [str]) -> Option<str> needs { std.sys.Process } {
 
 pub fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
+pub fn text_of(path: str) -> str needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.read_text(path) catch { _ => fail Stop { why: "can't read $path" } }
+}
+
 pub fn copy_tree(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } { copy_files(from, to, true)? }
 
 /// `tests: false` leaves the framework's own tests out: they are about the starter app, not this one.
 pub fn copy_files(from: str, to: str, tests: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(to)?
     for e in std.sys.Fs.list(from)? {
-        if e.name == "." || e.name == ".." || e.name == ".blood" || (!tests && e.name.ends_with("_tests.blood")) { continue }
+        if e.name == "." || e.name == ".." || e.name == ".blood" || e.name == ".data" || e.name == ".env" || (!tests && e.name.ends_with("_tests.blood")) { continue }
         let a = "$from/${e.name}"
         let b = "$to/${e.name}"
         if e.kind is .Dir { copy_files(a, b, tests)? } else { let _ = std.sys.Fs.copy_file(a, b)? }

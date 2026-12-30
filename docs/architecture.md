@@ -92,7 +92,7 @@ native/    State 放打开的文件；work(job) 在另一个线程运行，可�
 
 ```
 fastblood/
-├── cli/                  fastblood 命令：new、dev、build、test、doctor
+├── cli/                  fastblood 命令：new、dev、build、test、check、doctor
 ├── framework/
 │   ├── fast/             组件库和 Fx，应用只依赖它
 │   ├── runtime/          所有宿主共用
@@ -102,6 +102,7 @@ fastblood/
 │       ├── ios/
 │       └── web/
 ├── templates/            new 用的模板：tasks、list
+├── backend/              新应用默认带的 Go 后端：api/ 和 server/
 ├── tools/                分层检查、测量、更新 Blood 的外壳代码
 ├── bench/                每帧耗时
 ├── docs/                 架构、需求、迭代记录
@@ -114,15 +115,20 @@ fastblood/
 
 ```
 my-app/
-├── app/                  代码和测试
-├── assets/               数据文件，可以没有
+├── AGENTS.md             一页规则和命令，给 AI 和人看
 ├── fastblood.json        名称、ID、版本、语言、窗口大小
+├── app/                  客户端：一个功能一个文件，测试放旁边
+├── assets/               数据文件，可以没有
+├── api/openapi.yaml      客户端和后端之间的接口定义，只有这一份
+├── server/               Go 后端，见第 9 节
 ├── package.lock
 ├── .fastblood/           框架，由命令行更新，不提交
 └── build/                打包结果，不提交
 ```
 
-只有 `app/`、`assets/` 和 `fastblood.json` 归开发者管。Flutter 和 Tauri 会在项目里生成各平台的工程，升级时要自己合并，我们不这样做。代价是要改 Android 或 iOS 外壳时没有地方改，只能通过插件。
+`fastblood new my-app --local` 不带 `api/` 和 `server/`，给纯本地工具用。
+
+除了 `.fastblood/` 和 `build/`，都归开发者管。Flutter 和 Tauri 会在项目里生成各平台的工程，升级时要自己合并，我们不这样做。代价是要改 Android 或 iOS 外壳时没有地方改，只能通过插件。
 
 ## 5. 关键细节
 
@@ -182,66 +188,88 @@ my-app/
 - **浏览器：** 只试过 Chromium。
 - **Wayland、Windows：** 没有试过；Windows 不支持。
 
-## 9. 全栈模板（方案，没有写代码）
+## 9. Go 后端
 
-有些应用需要登录、云同步和付费，这就需要后端和网站。方案是：
+2026-12-29 决定：新应用默认带 Go 后端，FastBlood 是单独的一套，不和 fastbuild 合并，运行时也不依赖它。
 
-- **FastBlood 的客户端保持纯 Blood。** 默认模板不变，只做本地工具的人看不到任何后端代码。
-- **后端用 Go，网站和管理后台用 React，都直接用自家的 fastbuild。** 只在新建项目时选择才会有。
+代码复制自 fastbuild 的 `api/`，提交 `2dc2884`（2026-12-28，MIT）。来源和改动写在 `backend/server/NOTICE.md`，以后 fastbuild 的更新要自己挑着搬。
 
-### 为什么不全用 Blood
+### 为什么后端用 Go
 
-| 部分 | 用什么 | 原因 |
-|---|---|---|
-| 应用界面和逻辑 | Blood | 一份代码，桌面、手机、浏览器都能用 |
-| 后端接口 | Go | Blood 有 HTTP、Postgres 和 Redis 的包，但官方写明加密和 TLS 没有经过安全审计，不要用于生产。登录和付费不能冒这个险 |
-| 官网、内容页、管理后台 | React（Next.js、Vite） | 我们的网页版画在 canvas 上，搜索引擎读不到内容 |
+Blood 有 HTTP 和 Postgres 的包，但官方写明加密和 TLS 没有经过安全审计，不要用于生产。登录和付费不能冒这个险。界面和客户端逻辑仍然全用 Blood。
 
 ### 目录
 
 ```
-fastblood new my-app --template fullstack
-
-my-app/
-├── client/               FastBlood 应用，和现在的模板一样
-│   ├── app/
-│   ├── api/              由接口定义生成的 Blood 类型和调用代码，不手改
-│   └── fastblood.json
-├── server/               fastbuild 的完整项目，保持它自己的结构
-│   ├── api/              Go
-│   ├── apps/web/         Next.js 网站
-│   ├── apps/admin/       管理后台
-│   └── packages/contracts/openapi.yaml
-└── AGENTS.md
+server/
+├── AGENTS.md             后端的一页规则
+├── cmd/{dev,cli,server}  开发工具、管理命令、正式运行的程序
+├── internal/
+│   ├── modules/<功能>/   一个功能一个文件夹，里面不再分文件夹
+│   ├── domain/           实体、错误和接口
+│   ├── capabilities/     AI、邮件、存储、队列、锁
+│   └── infra/            上面这些的具体实现
+├── database/migrations/
+├── tests/                接口一致、依赖方向、完整流程
+└── docs/                 一个主题一个文件
 ```
 
-`server/` 由 fastbuild 自己的 `make init-project` 生成，FastBlood 不复制、不修改它，两边各自升级。fastbuild 里的 Electron 和 Expo 客户端在这里不需要，`client/` 代替它们。`make init-project` 现在能用 `DESKTOP=none` 去掉桌面端，还没有去掉手机端的选项。
+默认打开的只有账号、API key 和操作日志。组织、权限、通知、设置、文件、用量、Webhook、功能开关和运营后台都在，但要写进 `server/.env` 的 `OPTIONAL_STARTERS` 才会打开。
 
-### 怎么连起来
+### 对 AI 友好，具体指什么
 
-| 要共享的 | 做法 |
+| 做法 | 作用 |
 |---|---|
-| 接口定义 | 只有一份：fastbuild 的 `packages/contracts/openapi.yaml`。加一个命令，从它生成 Blood 的类型和调用代码，并检查生成结果没有过期，和 fastbuild 生成 TypeScript 类型的做法一样 |
-| 登录 | 直接用 fastbuild 已有的原生客户端接口 `/v1/auth/native/login`、`refresh`、`logout`：访问令牌默认 15 分钟，刷新令牌每次换新，旧的被重用时整组失效 |
-| 令牌存哪里 | 刷新令牌必须放进系统的钥匙串，这是 fastbuild 的规定。FastBlood 要先加这个能力，不能写进 `state.json` |
-| 网站登录 | 继续用 fastbuild 的 Cookie 登录，和客户端分开 |
+| 同一个功能，客户端和后端用同一个名字 | `app/word.blood` 对应 `server/internal/modules/word/`，按名字就能找到 |
+| `make:module word` 一次生成 11 个文件，并写好接口定义和注册 | 不用从别的模块照抄 |
+| `fastblood check` 一条命令 | 客户端测试、Go 格式、静态检查、依赖方向、接口一致和全部后端测试 |
+| 规则由测试执行，不只写在文档里 | 路由和 `openapi.yaml` 不一致、模块之间乱引用，测试都会失败并说出原因 |
+| `AGENTS.md` 只有一页 | 有[研究](https://arxiv.org/abs/2602.11988)发现说明文件一般不提高成功率，还让成本增加两成以上，所以只写命令和规则 |
 
-### 能直接沿用的
+### 和 fastbuild 不同的地方
 
-Go 后端的账号、组织、权限、通知、设置、文件上传和 Webhook，网站和管理后台，以及接口定义。fastbuild 是 MIT 许可。
+- 去掉了它的品牌、插件市场、项目初始化、MCP、网页代码、Docker Compose 和历史决策文档。
+- **去掉了迁移里自动创建的管理员账号**（`admin`，密码 `secret`）。原来在正式环境第一次迁移时也会创建它。fastbuild 里还在，值得单独处理。`db:seed` 仍会创建两个示例账号，但在正式环境要加 `--force`。
+- 开发时自带 PostgreSQL 16：第一次运行下载约 15 MB，不用装 Docker。数据在 `server/.data/`。
+- `make:module` 直接改 `api/openapi.yaml`，不再需要 Node。
 
-### 代价和前提
+### 数据
 
-1. **客户端要先有网络、后台任务和钥匙串。** 这三样现在都没有。
-2. **HTTPS 不能用 Blood 自带的 TLS。** 要调用系统的网络库（Mac 和 iPhone 的 URLSession、Android 的 HttpsURLConnection、Linux 的 libcurl），每个平台写一次。
-3. **应用开发者要会三种语言：** Blood、Go、TypeScript。所以只能是可选的。
-4. 两个仓库要约定兼容的版本，并一起测试。
+4 核云端 Linux，2026-12-29，全部在新建的项目里测。
 
-所以建议等第一个需要登录的产品确定后再做。SQLite 查看器和词典都用不到。
+| | 默认，带后端 | `--local` |
+|---|---|---|
+| 文件数 / 体积（不含 `.fastblood/`） | 862 个 / 7.4 MB | 8 个 / 44 KB |
+| 新建 | 2.5 秒 | 2.8 秒 |
+| 后端从零到能用，什么都没下载过 | 54 秒 | 无 |
+| 后端再次启动 | 4 秒 | 无 |
+| `fastblood check` | 77 秒 | 几秒 |
+
+第一次启动会下载约 300 MB 的 Go 依赖，编译缓存约 650 MB，都放在用户目录里，多个项目共用。首次用时主要看网速。
+
+后端共 14.4 万行 Go，其中 5.5 万行是测试。
+
+### 比较过的做法：只带基础模块
+
+只留账号、API key 和操作日志，其他按需添加，可以少约 2.6 万行、162 个文件。没有这样做，原因是：
+
+- 从新建到能用不到 1 分钟，离“10 分钟内”的目标还远，不是瓶颈。
+- 更大的部分是 AI、队列、邮件等能力（约 3 万行），几个基础模块也在用队列和邮件，拿不掉。
+- 按需添加就要做一套“往已有项目里加模块”的命令，正是这次去掉的那部分。
+
+代价是搜索时会看到很多用不到的代码。如果做第一个产品时发现这一点真的拖慢了 AI，再改成按需添加。
+
+### 还没有的
+
+1. **客户端还不能调用后端。** 它没有网络、后台任务和钥匙串。HTTPS 不能用 Blood 自带的 TLS，要调用系统的网络库，每个平台写一次。
+2. 由 `openapi.yaml` 生成 Blood 的类型和调用代码。
+3. 登录用已有的 `/v1/auth/native/login`、`refresh`、`logout`：访问令牌 15 分钟，刷新令牌每次换新，必须放进系统的钥匙串，不能写进 `state.json`。
+4. 网站和管理后台是可选的，还没有搬。官网需要搜索引擎能读到，不适合用我们画在 canvas 上的网页版。
+5. `server/Dockerfile` 改过名字后没有重新打包试过。Mac 和 Windows 上没有运行过后端。
 
 ### Laravel Go
 
-已查证：Laravel 在 2026-12-02 [发布了 Go 版的第一个测试版](https://laravel.com/blog/introducing-laravel-for-go)，包含路由、登录、数据库模型、队列、邮件和 Inertia，前端可以用 React。它说明“Go 后端加 React 前端”是有人在走的路。但它还是测试版，发布文章里没有提到 OpenAPI，而我们的客户端需要接口定义来生成代码。fastbuild 已经有这些，所以不建议换。这是只读发布文章得出的结论，没有试用过。
+已查证：Laravel 在 2026-12-02 [发布了 Go 版的第一个测试版](https://laravel.com/blog/introducing-laravel-for-go)，包含路由、登录、数据库模型、队列、邮件和 Inertia，前端可以用 React。它说明“Go 后端加 React 前端”是有人在走的路。但它还是测试版，发布文章里没有提到 OpenAPI，而我们的客户端需要接口定义来生成代码。现在的后端已经有这些，所以不换。这是只读发布文章得出的结论，没有试用过。
 
 ## 10. 参考资料
 
