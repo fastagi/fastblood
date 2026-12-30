@@ -1,0 +1,119 @@
+/// Building and running on this computer.
+namespace bloodship
+
+const WGPU: str = "v29.0.0.0"
+
+fn system() -> str needs { std.sys.Process } { ask(["uname", "-s"]) ?? "Windows" }
+
+/// Blood's UI compiles C23 and, on Linux, needs a newer Clang than Blood itself.
+fn compiler() -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    if std.sys.Env.var("BLOOD_CC") is .Some(cc) { return .Some(cc.clone()) }
+    for cc in ["clang-22", "clang-21", "clang-20", "clang-19"] { if ask(["which", cc.clone()]) is .Some(path) { return .Some(path) } }
+    .None
+}
+
+/// Why the desktop build can't work here, or `.None`.
+fn missing_on_linux() -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if compiler() is .None { return .Some("clang 19 or newer: sudo apt install clang-19 lld-19") }
+    for lib in ["wayland-client", "xcb", "xkbcommon", "xkbcommon-x11", "freetype2", "harfbuzz", "fontconfig"] {
+        if ask(["pkg-config", "--exists", lib.clone()]) is .None {
+            return .Some("$lib: sudo apt install pkg-config libwayland-dev libxcb1-dev 'libxcb-*-dev' libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev")
+        }
+    }
+    if !there("/usr/local/include/webgpu/webgpu.h") || !there("/usr/local/lib/libwgpu_native.so") {
+        return .Some("wgpu-native $WGPU: unpack https://github.com/gfx-rs/wgpu-native/releases/tag/$WGPU into /usr/local, with the headers in include/webgpu/")
+    }
+    .None
+}
+
+/// Builds the window app and answers its path. `finished` also makes a folder to give to others.
+pub fn build_desktop(c: Config, finished: bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Stop, std.sys.IoError } {
+    let os = system()
+    if os == "Linux" && missing_on_linux() is .Some(what) { fail Stop { why: "missing $what" } }
+    std.sys.Fs.make_dir_all("build/desktop")?
+    let out = "build/desktop/${plain(c.name)}"
+    if os == "Linux" { call(["env", "BLOOD_CC=${compiler() ?? "clang"}", "blood", "build", "desktop.main", "-o", out.clone()])? }
+    else { call(["blood", "build", "desktop.main", "-o", out.clone()])? }
+    if finished && os == "Darwin" { bundle_mac(c, out)?; return "build/desktop/${plain(c.name)}.app" }
+    if finished && os == "Linux" { bundle_linux(c, out)? }
+    out
+}
+
+/// A folder to zip and send. Its script finds the library beside it and tells Fontconfig the app's
+/// language, because without one Blood's UI draws boxes for Chinese.
+fn bundle_linux(c: Config, program: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop, std.sys.IoError } {
+    let name = plain(c.name)
+    let dir = "build/desktop/$name-linux"
+    std.sys.Fs.make_dir_all("$dir/lib")?
+    call(["cp", program.clone(), "$dir/lib/program"])?
+    call(["cp", "/usr/local/lib/libwgpu_native.so", "$dir/lib/"])?
+    std.sys.write_text("$dir/$name", "#!/bin/sh
+here=$$(dirname \"$$(readlink -f \"$$0\")\")
+LD_LIBRARY_PATH=\"$$here/lib\" FC_LANG=${c.language} exec \"$$here/lib/program\"
+")?
+    call(["chmod", "755", "$dir/$name"])?
+    say("Built $dir/ (start it with $dir/$name)")
+}
+
+/// A Mac app is a folder. This one is not signed, so it opens on this Mac only.
+fn bundle_mac(c: Config, program: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop, std.sys.IoError } {
+    let app = "build/desktop/${plain(c.name)}.app/Contents"
+    std.sys.Fs.make_dir_all("$app/MacOS")?
+    call(["cp", program.clone(), "$app/MacOS/app"])?
+    std.sys.write_text("$app/Info.plist", plist(c, ""))?
+    say("Built build/desktop/${plain(c.name)}.app (not signed)")
+}
+
+pub fn plist(c: Config, more: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<plist version=\"1.0\"><dict>
+  <key>CFBundleName</key><string>${c.name}</string>
+  <key>CFBundleDisplayName</key><string>${c.name}</string>
+  <key>CFBundleIdentifier</key><string>${c.id}</string>
+  <key>CFBundleShortVersionString</key><string>${c.version}</string>
+  <key>CFBundleVersion</key><string>${c.version}</string>
+  <key>CFBundleExecutable</key><string>app</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+$more</dict></plist>
+"
+}
+
+/// Runs the app, and builds and starts it again when a file in `app/` changes.
+pub fn dev(c: Config) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { Stop, std.sys.IoError } {
+    let seen = stamp("app")
+    let program = build_desktop(c, false)?
+    let child = start(c, program)?
+    say("Running. Save a file in app/ and the app starts again with it. Close the window to stop.")
+    while true {
+        std.time.sleep(std.time.millis(300))
+        if (child.try_wait() catch { _ => .None }) is .Some(_) { break }
+        let now = stamp("app")
+        if now == seen { continue }
+        seen = now
+        let ok = try { let _ = build_desktop(c, false)?; true } catch { Stop { why } => { say("$why. The app goes on as it was."); false }, std.sys.IoError { path, kind } => { say("$path: $kind"); false } }
+        if ok {
+            child.abort()
+            child = start(c, program)?
+            say("Updated.")
+        }
+    }
+    let _ = child.close_exit()?
+}
+
+fn start(c: Config, program: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("env")
+    // Fontconfig picks a font for Chinese only when it knows the language.
+    cmd.args = ["FC_LANG=${c.language}", program.clone()]
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true
+    })?
+}
+
+pub fn doctor() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } {
+    say("Blood    ${ask(["blood", "--version"]) ?? "missing: https://blood-lang.org"}")
+    let os = system()
+    say("Desktop  ${if os == "Linux" { match missing_on_linux() { .Some(what) => "missing $what", .None => "ready" } } else if os == "Darwin" { "ready with Xcode Command Line Tools 16.3 or newer" } else { "not supported on $os yet" }}")
+    say("Android  ${match android_sdk() { .Ok(sdk) => "ready (${sdk.root})", .Err(s) => s.why.clone() }}")
+    say("Web      ${if web_ready() { "ready" } else { "missing wasm-ld: sudo apt install lld-19, or brew install llvm lld" }}")
+    say("iPhone   ${if os != "Darwin" { "needs a Mac" } else if ask(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"]) is .Some(_) { "ready for the simulator" } else { "missing Xcode" }}")
+}

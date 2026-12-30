@@ -1,0 +1,62 @@
+/// Building for a browser: a folder of files for any web server.
+namespace bloodship
+
+fn web_ready() -> bool needs { std.sys.Process, std.sys.Env } {
+    std.sys.Env.var("BLOOD_WASM_LD") is .Some(_) || ask(["which", "wasm-ld"]) is .Some(_) || ask(["which", "wasm-ld-19"]) is .Some(_)
+}
+
+pub fn build_web(c: Config) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Stop, std.sys.IoError } {
+    if !web_ready() { fail Stop { why: "missing wasm-ld: sudo apt install lld-19, or brew install llvm lld" } }
+    copy_tree(".ship/web/js", "build/web")?
+    let _ = std.sys.Fs.copy_file(".ship/web/window.js", "build/web/window.js")?
+    call(["env", "BLOOD_CC=${compiler() ?? "clang"}", "blood", "build", "web", "--emit", "cdylib", "--target", "wasm32-unknown", "-o", "build/web/surface.wasm"])?
+    std.sys.write_text("build/web/index.html", page(c))?
+    // Blood writes files only their owner may read, and a web server is often someone else.
+    call(["chmod", "644", "build/web/index.html"])?
+}
+
+pub fn page(c: Config) -> str {
+    "<!doctype html>
+<html lang=\"${c.language}\">
+<meta charset=\"utf-8\">
+<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">
+<title>${c.name}</title>
+<style>
+  html, body { height: 100%; margin: 0; overflow: hidden }
+  #surface { position: relative; height: 100%; overflow: hidden; user-select: none; touch-action: none }
+  #surface input { padding: 0 12px; font: 15px system-ui; color: #111; caret-color: #111 }
+  .dark #surface input { color: #eee; caret-color: #eee }
+  #error { position: absolute; inset: 0; margin: auto; height: 3em; text-align: center; font: 15px system-ui }
+</style>
+<div id=\"surface\" data-capture-scroll=\"true\" role=\"application\" aria-label=\"${c.name}\">
+  <canvas id=\"back\"></canvas>
+  <canvas id=\"labels\"></canvas>
+  <div id=\"access\"></div>
+</div>
+<p id=\"error\" role=\"alert\" hidden></p>
+<script type=\"module\" src=\"host.js\"></script>
+</html>
+"
+}
+
+/// Serves the page on this computer and builds it again when a file in `app/` changes.
+pub fn run_web(c: Config) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { Stop, std.sys.IoError } {
+    let seen = stamp("app")
+    build_web(c)?
+    let cmd = std.sys.command("python3")
+    cmd.args = ["-m", "http.server", "8420", "--bind", "127.0.0.1", "--directory", "build/web"]
+    let server = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true
+    }) catch { _ => fail Stop { why: "dev web needs python3 to serve the page" } }
+    say("Open http://127.0.0.1:8420. Save a file in app/, then reload the page. Press Ctrl-C to stop.")
+    while true {
+        std.time.sleep(std.time.millis(300))
+        if (server.try_wait() catch { _ => .None }) is .Some(_) { break }
+        let now = stamp("app")
+        if now == seen { continue }
+        seen = now
+        try { build_web(c)?; say("Updated: reload the page.") } catch { Stop { why } => say("$why. The page stays as it was."), std.sys.IoError { path, kind } => say("$path: $kind") }
+    }
+    let _ = server.close_exit()?
+    fail Stop { why: "the page's server stopped: is port 8420 in use?" }
+}

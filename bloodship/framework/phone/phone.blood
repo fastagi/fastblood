@@ -1,0 +1,63 @@
+namespace phone
+
+/// The app and what the phone told it.
+pub struct Model {
+    pub state: app.State
+    pub env: ship.Env
+    /// The state changed since the phone last saved it.
+    pub dirty: bool = false
+}
+
+pub fn Model.open(platform: ship.Platform, saved: [u8]) -> Model {
+    Model {
+        state: ship.load<app.State>(saved) ?? app.State.new()
+        env: ship.Env { platform, size: .Compact }
+    }
+}
+
+pub fn draw(m: Model, mut v: ui.View<app.Msg>) {
+    let e = m.env.at_width(v.width())
+    app.draw(m.state, app.look(m.state, e), mut v)
+}
+
+pub fn on(mut m: Model, move msg: app.Msg, move cmds: ui.Cmds<app.Msg>) -> ui.Cmds<app.Msg> {
+    app.on(mut m.state, move msg, mut cmds)
+    m.dirty = true
+    cmds
+}
+
+impl ui.App<app.Msg> for Model {
+    fn draw(s: Self, mut v: ui.View<app.Msg>) { draw(s, mut v) }
+    fn on(mut s: Self, msg: app.Msg, mut cmds: ui.Cmds<app.Msg>) {
+        app.on(mut s.state, msg.clone(), mut cmds)
+        s.dirty = true
+    }
+}
+
+/// The text field people type in, and its text.
+pub struct Typing { pub id: ui.Id, pub text: str }
+
+pub fn typing(w: ui.Scene<app.Msg>) -> Option<Typing> {
+    let id = w.focused()
+    let .Some(f) = ui.engine.current_field(w, id) else { return .None }
+    if !(f.kind is .SingleLine) || f.read_only { return .None }
+    let .Some((at, len)) = ui.engine.current_span(w, id) else { return .None }
+    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+    let text = std.text.from_utf8_slice(bytes[at.to_u64()..at.to_u64() + len.to_u64()]) catch { _ => return .None }
+    .Some(Typing { id, text })
+}
+
+/// Both phones send the whole text of the field after each edit, also halfway through a Chinese or
+/// Japanese word. This makes it the text of the field in focus.
+pub fn replace(mut w: ui.Scene<app.Msg>, mut m: Model, text: str) {
+    let .Some(now) = typing(w) else { return }
+    if now.text == text { return }
+    w.input_with(mut m, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, draw, on)
+    if text.is_empty() {
+        w.input_with(mut m, .Key { key: .Backspace }, draw, on)
+    } else {
+        w.input_with(mut m, .Commit { text: text.clone() }, draw, on)
+    }
+}
+
+pub fn Model.dark(m: Model) -> bool { app.look(m.state, m.env).theme is .Dark }
