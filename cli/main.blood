@@ -9,6 +9,8 @@ const HELP: str = "fastblood ${VERSION}: one Blood codebase, desktop, mobile and
                                              create an app and its Go server; --local: no server
   fastblood dev [android|ios|web]            run it, and run it again after every change
   fastblood dev server                       run its server, with a database of its own
+  fastblood add NAME [--shared|--team]       give the server a feature, for example `word`, with its
+                                             routes, table and tests; people see only their own
   fastblood dev -- WORDS                     run it on this computer and give it WORDS
   fastblood build [desktop|android|ios|web]  build it into build/
   fastblood test                             run the app's tests
@@ -52,6 +54,11 @@ fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.s
                 "web" => { build_web(p)?; say("Built build/web/: put this folder on any web server") }
                 _ => fail unknown(what)
             }
+        }
+        "add" => {
+            let _ = open_project()?
+            if what.is_empty() { fail Stop { why: "name the feature: fastblood add word" } }
+            server("add", args[1u64..args.len()])?
         }
         "test" => { let _ = open_project()?; call(["blood", "test"])? }
         "check" => check()?
